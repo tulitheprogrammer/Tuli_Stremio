@@ -1,0 +1,9 @@
+[submodule "upstream/stremio-core"]
+	path = upstream/stremio-core
+	url = https://github.com/Stremio/stremio-core.git
+[submodule "upstream/stremio-web"]
+	path = upstream/stremio-web
+	url = https://github.com/Stremio/stremio-web.git
+[submodule "vendor/stream-server"]
+	path = vendor/stream-server
+	url = https://github.com/stremio-native/stream-server.git

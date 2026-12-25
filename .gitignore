@@ -1,0 +1,20 @@
+# Build outputs
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/assets/web/
+/android/app/src/main/assets/bin/
+/android/app/src/main/jniLibs/
+/upstream/stremio-web/build/
+/upstream/stremio-web/node_modules/
+/upstream/stremio-core/target/
+/out/
+
+# Local toolchain / secrets
+*.keystore
+*.jks
+.DS_Store
+
+# Local read-only reference checkout (never shipped)
+/refs/
