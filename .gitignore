@@ -18,3 +18,9 @@
 
 # Local read-only reference checkout (never shipped)
 /refs/
+
+# Build logs
+.build-*.log
+
+# Local release keystore (never commit)
+/android/keystore/

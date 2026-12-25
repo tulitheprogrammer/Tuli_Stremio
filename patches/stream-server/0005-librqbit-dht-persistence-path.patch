@@ -1,0 +1,19 @@
+diff --git a/enginefs/src/backend/librqbit.rs b/enginefs/src/backend/librqbit.rs
+index d1a893c..9d00729 100644
+--- a/enginefs/src/backend/librqbit.rs
++++ b/enginefs/src/backend/librqbit.rs
+@@ -26,6 +26,14 @@ impl LibrqbitBackend {
+             persistence: Some(librqbit::SessionPersistenceConfig::Json {
+                 folder: Some(download_dir.clone()),
+             }),
++            // Android (and any environment without dirs::config_dir(), e.g. no $HOME):
++            // librqbit's default DHT persistence file comes from dirs::config_dir(), which is
++            // None on Android and makes Session::new fail with "error initializing persistent
++            // DHT". Pin the DHT file under the app-writable download directory instead.
++            dht_config: Some(librqbit::dht::PersistentDhtConfig {
++                config_filename: Some(download_dir.join("dht.json")),
++                ..Default::default()
++            }),
+             peer_opts: Some(librqbit::PeerConnectionOptions {
+                 connect_timeout: Some(Duration::from_secs(10)),
+                 read_write_timeout: Some(Duration::from_secs(30)),

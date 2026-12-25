@@ -93,7 +93,10 @@ changelog() {
 }
 
 check_patches() {
-  local rc=0 dir subj
+  # Patches in a series are cumulative (e.g. 0006 builds on the Cargo.toml block added by 0001),
+  # so we replay them in order against a throwaway export of each submodule's pinned tree.
+  # Nothing in the working tree or the submodule is modified.
+  local rc=0 dir subj tmp n=0
   shopt -s nullglob
   for dir in "$ROOT"/patches/*/; do
     [ -d "$dir" ] || continue
@@ -101,18 +104,25 @@ check_patches() {
       stream-server) subj="$ROOT/vendor/stream-server" ;;
       *) echo "  SKIP unknown patch target: $(basename "$dir")"; continue ;;
     esac
+    tmp="$(mktemp -d)"
+    git -C "$subj" archive HEAD | tar -x -C "$tmp"
+    git -C "$tmp" init -q
     for p in "$dir"*.patch; do
-      if git -C "$subj" apply --check --whitespace=nowarn "$p" 2>/tmp/sync-upstream-apply.err; then
+      if git -C "$tmp" apply --whitespace=nowarn "$p" 2>/tmp/sync-upstream-apply.err; then
         echo "  OK patch applies: ${p#$ROOT/}"
+        n=$((n + 1))
       else
         echo "  FAIL patch does not apply: ${p#$ROOT/}" >&2
         sed 's/^/     /' /tmp/sync-upstream-apply.err >&2
         rc=1
       fi
     done
+    rm -rf "$tmp"
   done
   shopt -u nullglob
-  return $rc
+  [ "$rc" = "0" ] || return 1
+  [ "$n" -gt 0 ] || echo "  (no patches found)"
+  return 0
 }
 
 update_pin() {

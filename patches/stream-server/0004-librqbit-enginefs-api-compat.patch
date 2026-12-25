@@ -1,0 +1,97 @@
+diff --git a/enginefs/src/lib.rs b/enginefs/src/lib.rs
+index 675be29..fdde057 100644
+--- a/enginefs/src/lib.rs
++++ b/enginefs/src/lib.rs
+@@ -1426,3 +1426,92 @@ impl BackendEngineFS<LibtorrentBackend> {
+         self.backend.set_streaming_mode(enabled).await;
+     }
+ }
++
++// Android/librqbit compatibility layer: the server crate calls the same
++// BackendEngineFS<B> API regardless of the selected torrent backend, but the
++// librqbit path only implemented `new` upstream. Provide the missing methods
++// with librqbit-appropriate behaviour (best-effort, logged, no-op where the
++// backend has no equivalent).
++#[cfg(all(feature = "librqbit", not(feature = "libtorrent")))]
++impl BackendEngineFS<LibrqbitBackend> {
++    pub async fn new_disk_backed(
++        root_dir: std::path::PathBuf,
++        _config: crate::backend::BackendConfig,
++        tracker_storage: Option<Arc<dyn crate::trackers::TrackerStorage>>,
++    ) -> Result<Self> {
++        let download_dir = root_dir.join("rqbit-downloads");
++        let (backend, restored) = LibrqbitBackend::new(download_dir.clone()).await?;
++        Ok(Self::new_with_backend_and_storage(
++            backend,
++            restored,
++            root_dir.join("cache"),
++            download_dir,
++            tracker_storage,
++        ))
++    }
++
++    pub async fn new_with_storage(
++        root_dir: std::path::PathBuf,
++        config: crate::backend::BackendConfig,
++        tracker_storage: Option<Arc<dyn crate::trackers::TrackerStorage>>,
++    ) -> Result<Self> {
++        Self::new_disk_backed(root_dir, config, tracker_storage).await
++    }
++
++    pub async fn update_speed_profile(&self, _profile: &crate::backend::TorrentSpeedProfile) {}
++
++    pub async fn update_torrent_settings(
++        &self,
++        _profile: &crate::backend::TorrentSpeedProfile,
++        _privacy: &crate::backend::TorrentPrivacyConfig,
++    ) {
++        tracing::debug!(
++            "librqbit backend: dynamic torrent settings are not supported; settings were persisted only"
++        );
++    }
++
++    pub fn set_seeding_enabled(&self, enabled: bool) {
++        self.seeding_enabled.store(enabled, Ordering::Relaxed);
++    }
++
++    pub fn seeding_enabled(&self) -> bool {
++        self.seeding_enabled.load(Ordering::Relaxed)
++    }
++
++    pub async fn focus_torrent(&self, target_info_hash: &str) {
++        if let Some(engine) = self.get_engine(&target_info_hash.to_lowercase()).await {
++            engine.touch();
++            if let Err(err) = engine.handle.resume_torrent().await {
++                tracing::warn!(
++                    info_hash = %target_info_hash,
++                    error = %err,
++                    "librqbit: failed to resume torrent for active stream"
++                );
++            }
++        }
++    }
++
++    pub async fn resume_all_torrents(&self) {
++        let hashes: Vec<String> = self.engines.read().await.keys().cloned().collect();
++        for hash in hashes {
++            if let Some(engine) = self.get_engine(&hash).await {
++                if let Err(err) = engine.handle.resume_torrent().await {
++                    tracing::warn!(info_hash = %hash, error = %err, "librqbit: failed to resume torrent");
++                }
++            }
++        }
++    }
++
++    pub async fn pause_all_torrents(&self) {
++        let hashes: Vec<String> = self.engines.read().await.keys().cloned().collect();
++        for hash in hashes {
++            if let Some(engine) = self.get_engine(&hash).await {
++                if let Err(err) = engine.handle.pause_torrent().await {
++                    tracing::warn!(info_hash = %hash, error = %err, "librqbit: failed to pause torrent");
++                }
++            }
++        }
++    }
++
++    pub async fn set_streaming_mode(&self, _enabled: bool) {}
++}

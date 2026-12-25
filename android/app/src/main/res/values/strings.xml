@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tuli Stremio</string>
+    <string name="server_notification_channel">Streaming server</string>
+    <string name="server_notification_channel_desc">Keeps the local streaming server running during playback</string>
+    <string name="server_notification_title">Tuli Stremio streaming server</string>
+    <string name="server_notification_starting">Starting local server on 127.0.0.1:11470…</string>
+    <string name="server_notification_ready">Local server ready on 127.0.0.1:11470</string>
+    <string name="server_notification_stop">Stop</string>
+    <string name="no_browser">No browser available to open this link</string>
+</resources>

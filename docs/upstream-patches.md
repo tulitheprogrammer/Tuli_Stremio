@@ -55,6 +55,14 @@ only if its version does not match). If the UI breaks against 0.72.0, pin `strem
 | `mpv-android-lib` (optional player) | MIT for the wrapper; mpv itself GPL-2.0+/LGPL | Not bundled by default; only if the optional MPV player module is enabled. |
 | Media3 / ExoPlayer | Apache-2.0 | Fine. |
 
+## Non-upstream code added by this repo
+
+- `wrapper/web-inject/{config.js,bridge.js}` — injected into the *staged* web bundle only.
+- `android/` — all Kotlin/Gradle/resource code (wrapper; MIT, see `wrapper/LICENSE`).
+- `patches/stream-server/*` — the only changes to upstream Rust sources, applied during build.
+- `android/app/libs/rustls-platform-verifier-0.1.1.aar` — unmodified official Kotlin component
+  from the `rustls-platform-verifier-android` crate (MIT OR Apache-2.0).
+
 ## Patch policy
 
 - New patches go in `patches/stream-server/NNNN-short-name.patch` with a header explaining the
@@ -70,4 +78,9 @@ only if its version does not match). If the UI breaks against 0.72.0, pin `strem
 
 | Patch | Purpose |
 |---|---|
-| `patches/stream-server/0001-avoid-system-openssl-on-android.patch` | Replace `reqwest` (blocking, native-tls) in `server/Cargo.toml` with `rustls-tls` and make `native-tls` / `tokio-native-tls` **not** use the system OpenSSL on Android (use `vendored` OpenSSL on Android only). Needed because `openssl-sys` cannot find a cross-compiled OpenSSL ≥ 3.x for `aarch64-linux-android`/`x86_64-linux-android` on a clean macOS/CI host and the pure-Rust `librqbit` backend should not need OpenSSL when not requested. |
+| `0001-android-vendored-openssl.patch` | Adds an Android-only `[target.'cfg(target_os = "android")'.dependencies]` entry `native-tls = { version = "0.2.14", features = ["vendored"] }` to `server/Cargo.toml`. `openssl-sys` is in the Android graph even with `--no-default-features --features librqbit` (via `server -> native-tls/tokio-native-tls` and `librqbit -> reqwest 0.12 -> native-tls`), and no cross-compiled OpenSSL exists on a clean host; `openssl-src` builds it from source with the NDK. Upstream's `libtorrent` feature additionally requires vcpkg and is not enabled by default. |
+| `0002-enginefs-no-default-features.patch` | `enginefs = { path = "../enginefs", default-features = false }` in `server/Cargo.toml`: `enginefs` defaults to `libtorrent`, which pulled `libtorrent-sys` (vcpkg) into the `librqbit` build. |
+| `0003-fix-librqbit-enginefs-compile.patch` | `enginefs/src/lib.rs`: `BackendEngineFS<LibrqbitBackend>::new` referenced `EngineCacheConfig` without importing it (E0425); qualify it. |
+| `0004-librqbit-enginefs-api-compat.patch` | Implements the `BackendEngineFS<LibrqbitBackend>` methods that `server` calls unconditionally but upstream only implemented for `libtorrent`: `new_disk_backed`, `new_with_storage`, `update_speed_profile`, `update_torrent_settings`, `set_seeding_enabled`, `seeding_enabled`, `focus_torrent`, `resume_all_torrents`, `pause_all_torrents`, `set_streaming_mode`. |
+| `0005-librqbit-dht-persistence-path.patch` | librqbit's default DHT persistence file comes from `dirs::config_dir()`, which is `None` on Android → `Session::new` fails with "error initializing persistent DHT". Pins `PersistentDhtConfig { config_filename: Some(download_dir/dht.json) }`. |
+| `0006-android-rustls-platform-verifier-init.patch` | Adds `rustls-platform-verifier = "0.7.0"` (Android target) and a `context: JObject` first JNI argument to `startServerNative`, calling `rustls_platform_verifier::android::init_with_env` before starting. Without it the process aborts with "Expect rustls-platform-verifier to be initialized" on the first HTTPS request (reqwest 0.13 → rustls → platform verifier). The Kotlin `JniStreamingServerController.startServerNative` signature passes `Context`; the companion Kotlin component (`android/app/libs/rustls-platform-verifier-0.1.1.aar`, copied from the crate's local maven repo in the cargo registry, MIT OR Apache-2.0) is a Gradle dependency. Same approach as `perpetus/stream-server`. |

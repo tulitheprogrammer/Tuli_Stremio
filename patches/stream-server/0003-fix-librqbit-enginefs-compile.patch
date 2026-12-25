@@ -1,0 +1,13 @@
+diff --git a/enginefs/src/lib.rs b/enginefs/src/lib.rs
+index a911244..675be29 100644
+--- a/enginefs/src/lib.rs
++++ b/enginefs/src/lib.rs
+@@ -1280,7 +1280,7 @@ mod tests {
+ impl BackendEngineFS<LibrqbitBackend> {
+     pub async fn new(
+         root_dir: std::path::PathBuf,
+-        _cache_config: EngineCacheConfig,
++        _cache_config: crate::backend::priorities::EngineCacheConfig,
+     ) -> Result<Self> {
+         let download_dir = root_dir.join("rqbit-downloads");
+         let (backend, restored) = LibrqbitBackend::new(download_dir.clone()).await?;

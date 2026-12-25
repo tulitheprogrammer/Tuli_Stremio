@@ -1,0 +1,13 @@
+diff --git a/server/Cargo.toml b/server/Cargo.toml
+index ad29ce6..7853fda 100644
+--- a/server/Cargo.toml
++++ b/server/Cargo.toml
+@@ -18,7 +18,7 @@ path = "src/main.rs"
+ [dependencies]
+ jni = "0.22.4"
+ once_cell = "1.19"
+-enginefs = { path = "../enginefs" }
++enginefs = { path = "../enginefs", default-features = false }
+ axum = { version = "0.8.8", features = ["default"] }
+ tokio = { version = "1.42", features = ["full"] }
+ tower-http = { version = "0.7.0", features = ["cors", "trace", "fs", "limit"] }

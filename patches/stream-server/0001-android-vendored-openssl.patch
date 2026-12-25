@@ -1,0 +1,14 @@
+diff --git a/server/Cargo.toml b/server/Cargo.toml
+index ad29ce6..9825697 100644
+--- a/server/Cargo.toml
++++ b/server/Cargo.toml
+@@ -79,6 +79,9 @@ async-sevenz = { path = "../bindings/async-sevenz" }
+ chrono = "0.4.42"
+ sysinfo = "0.39.5"
+ 
++[target.'cfg(target_os = "android")'.dependencies]
++native-tls = { version = "0.2.14", features = ["vendored"] }
++
+ [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+ tao = "0.35.3"
+ settings-gui = { path = "../settings-gui" }
