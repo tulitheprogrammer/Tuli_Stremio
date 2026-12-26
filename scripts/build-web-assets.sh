@@ -157,6 +157,7 @@ cp -R "$WEB_DIR/build/." "$STAGE_DIR/"
 mkdir -p "$STAGE_DIR/tuli"
 cp "$INJECT_DIR/config.js" "$STAGE_DIR/tuli/config.js"
 cp "$INJECT_DIR/bridge.js" "$STAGE_DIR/tuli/bridge.js"
+cp "$INJECT_DIR/qrlogin.js" "$STAGE_DIR/tuli/qrlogin.js"
 cp "$WEB_DIR/LICENSE.md" "$STAGE_DIR/tuli/LICENSE-stremio-web-GPL-2.0.md"
 cp "$CORE_DIR/LICENSE.md" "$STAGE_DIR/tuli/LICENSE-stremio-core-MIT.md"
 
@@ -165,7 +166,7 @@ cp "$CORE_DIR/LICENSE.md" "$STAGE_DIR/tuli/LICENSE-stremio-core-MIT.md"
 python3 - "$STAGE_DIR/index.html" <<'PY'
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]); s = p.read_text()
-inject = '<script src="tuli/config.js"></script>\n    <script src="tuli/bridge.js"></script>\n    '
+inject = '<script src="tuli/config.js"></script>\n    <script src="tuli/bridge.js"></script>\n    <script src="tuli/qrlogin.js"></script>\n    '
 if 'tuli/config.js' not in s:
     # insert right after <div id="app"></div>
     marker = '<div id="app"></div>'
@@ -225,6 +226,7 @@ PY
 
 # Sanity checks on the staged bundle.
 [ -f "$STAGE_DIR/tuli/config.js" ] || die "injected config missing"
+[ -f "$STAGE_DIR/tuli/qrlogin.js" ] || die "injected qrlogin.js missing"
 grep -q "11470" "$STAGE_DIR/tuli/config.js" || die "config.js does not mention the loopback streaming server port"
 wasm_count="$(find "$STAGE_DIR" -name '*.wasm' | wc -l | tr -d ' ')"
 [ "$wasm_count" -ge 1 ] || die "no .wasm in staged bundle (core bridge missing)"

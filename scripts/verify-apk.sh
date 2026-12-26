@@ -113,7 +113,7 @@ check_apk() {
   # aapt2 silently drops asset paths whose components start with '_' or '.'; verify the
   # injected runtime layer actually landed in the APK (this regressed once with _tuli/).
   "$UNZIP" -l "$apk" > "$tmp/assetlist.txt"
-  for required in assets/web/index.html assets/web/tuli/config.js assets/web/tuli/bridge.js assets/web/manifest.sha256; do
+  for required in assets/web/index.html assets/web/tuli/config.js assets/web/tuli/bridge.js assets/web/tuli/qrlogin.js assets/web/manifest.sha256; do
     if awk '{print $4}' "$tmp/assetlist.txt" | grep -qx "$required"; then
       ok "web asset present: $required"
     else
