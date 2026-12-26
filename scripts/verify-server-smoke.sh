@@ -50,11 +50,15 @@ NEEDED="$("$NDK_READELF" -d "$SO" | awk '/NEEDED/{print $NF}' | tr '\n' ' ')"
 echo "  NEEDED: $NEEDED"
 # libc++_shared.so is expected (C++ code in the openssl-src vendored build) and is staged next
 # to the library in jniLibs/<abi>/; any other non-system shared dependency is a failure.
-echo "$NEEDED" | grep -Fq "libc++_shared.so" || { echo "FAIL: expected NEEDED libc++_shared.so" >&2; exit 1; }
+# libc++_shared.so is allowed and must be staged exactly when the ELF needs it.
+if echo "$NEEDED" | grep -Fq "libc++_shared.so"; then
+  [ -f "$ROOT/android/app/src/main/jniLibs/$ABI/libc++_shared.so" ] || { echo "FAIL: ELF needs libc++_shared.so but it is not staged for $ABI" >&2; exit 1; }
+else
+  [ ! -f "$ROOT/android/app/src/main/jniLibs/$ABI/libc++_shared.so" ] || { echo "FAIL: stray libc++_shared.so staged for $ABI (ELF does not need it)" >&2; exit 1; }
+fi
 for bad in libtorrent-rasterbar.so libssl.so libcrypto.so; do
   echo "$NEEDED" | grep -q "$bad" && { echo "FAIL: unexpected shared dependency $bad" >&2; exit 1; }
 done
-[ -f "$ROOT/android/app/src/main/jniLibs/$ABI/libc++_shared.so" ] || { echo "FAIL: libc++_shared.so not staged for $ABI" >&2; exit 1; }
 echo "  OK host-side checks"
 
 if [ "$USE_ADB" != "1" ]; then
@@ -75,11 +79,26 @@ fi
 
 echo "== on-device JNI smoke test"
 "$ADB" install -r -t "$APK" >/dev/null
+# The instrumented tests live in the separate androidTest APK. Install it if it was built
+# (gradle :app:assembleDebugAndroidTest / :app:connectedDebugAndroidTest produces it).
+TEST_APK="$ROOT/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+if [ -f "$TEST_APK" ]; then
+  "$ADB" install -r -t "$TEST_APK" >/dev/null
+else
+  echo "  WARN: $TEST_APK not found — build it with: ./gradlew :app:assembleDebugAndroidTest" >&2
+fi
 PKG="$("$ADB" shell pm list packages | grep -E 'com\.stremio\.mobile(\.debug)?$' | head -1 | sed 's/package://' | tr -d '\r')"
 [ -n "$PKG" ] || { echo "FAIL: package not installed" >&2; exit 1; }
 echo "  target package: $PKG"
 # Run the instrumented StreamingServerInstrumentedTest (JNI start/stop + readiness + service).
-"$ADB" shell am instrument -w -e class com.stremio.mobile.StreamingServerInstrumentedTest "$PKG/androidx.test.runner.AndroidJUnitRunner" \
+# Instrumentation is registered under the androidTest package (<pkg>.test), not the app package.
+RUNNER="$("$ADB" shell pm list instrumentation | tr -d '\r' | awk -v t="target=$PKG" '$0 ~ t {print $1; exit}' | sed 's/^instrumentation://')"
+if [ -z "$RUNNER" ]; then
+  echo "FAIL: no instrumentation registered for target $PKG (install the androidTest APK)" >&2
+  exit 1
+fi
+echo "  runner: $RUNNER"
+"$ADB" shell am instrument -w -e class com.stremio.mobile.StreamingServerInstrumentedTest "$RUNNER" \
   | tee /tmp/tuli-instrument-smoke.log
 grep -q "OK (" /tmp/tuli-instrument-smoke.log || { echo "FAIL: instrumentation reported failures" >&2; exit 1; }
 FAILS="$(grep -c "FAILURES!!!" /tmp/tuli-instrument-smoke.log || true)"

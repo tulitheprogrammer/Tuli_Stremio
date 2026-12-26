@@ -53,6 +53,22 @@ pnpm --version >/dev/null 2>&1 || die "pnpm not working (corepack enable && core
 # --- 1. Build stremio-core-web WASM bridge ------------------------------------------------
 CORE_WEB_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$CORE_WEB_DIR/package.json")"
 if [ "$SKIP_CORE" = "0" ]; then
+  # Same isolated-patch policy as vendor/stream-server: apply the advisory-upgrade patches to
+  # the submodule only for the duration of the build, then restore it on exit. The patches
+  # only touch upstream/stremio-core/Cargo.lock (dependency versions, no source changes).
+  shopt -s nullglob
+  CORE_PATCHES=("$ROOT"/patches/stremio-core/*.patch)
+  shopt -u nullglob
+  if [ "${#CORE_PATCHES[@]}" -gt 0 ]; then
+    git -C "$CORE_DIR" diff --quiet \
+      || die "upstream/stremio-core has local modifications; refusing to apply patches (run: git -C upstream/stremio-core checkout -- .)"
+    restore_core_patches() { git -C "$CORE_DIR" checkout -- . 2>/dev/null || true; }
+    trap restore_core_patches EXIT
+    for cp in "${CORE_PATCHES[@]}"; do
+      git -C "$CORE_DIR" apply --whitespace=nowarn "$cp" || die "patch does not apply: $cp"
+      note "Applied $(basename "$cp") to stremio-core (restored on exit)"
+    done
+  fi
   need_wasm_pack="$(command -v wasm-pack || true)"
   [ -n "$need_wasm_pack" ] || die "wasm-pack not found (cargo install wasm-pack --locked)"
   # stremio-core-web/scripts/build.sh calls 'sed -i' with GNU syntax (no backup suffix).
@@ -77,8 +93,29 @@ fi
 [ -f "$CORE_WEB_DIR/dist/modern/stremio_core_web_bg.wasm" ] || die "stremio-core-web dist missing: build without --skip-core first"
 
 # --- 2. Install stremio-web deps & overlay the locally built bridge ------------------------
-[ -d "$WEB_DIR/node_modules" ] || (cd "$WEB_DIR" && pnpm install --frozen-lockfile > "$ROOT/.build-web-install.log" 2>&1) \
-  || { tail -20 "$ROOT/.build-web-install.log" >&2; die "pnpm install failed"; }
+# Advisory upgrades for the production npm closure (pnpm overrides in pnpm-workspace.yaml +
+# react-router-dom 6.30.6 in package.json + regenerated pnpm-lock.yaml). Applied to the
+# submodule only for the duration of the build, then restored on exit (same policy as
+# patches/stream-server and patches/stremio-core). Only the lockfile/overrides change.
+shopt -s nullglob
+WEB_PATCHES=("$ROOT"/patches/stremio-web/*.patch)
+shopt -u nullglob
+if [ "${#WEB_PATCHES[@]}" -gt 0 ]; then
+  git -C "$WEB_DIR" diff --quiet \
+    || die "upstream/stremio-web has local modifications; refusing to apply patches (run: git -C upstream/stremio-web checkout -- .)"
+  restore_web_patches() { git -C "$WEB_DIR" checkout -- . 2>/dev/null || true; }
+  trap restore_web_patches EXIT
+  for wp in "${WEB_PATCHES[@]}"; do
+    git -C "$WEB_DIR" apply --whitespace=nowarn "$wp" || die "patch does not apply: $wp"
+    note "Applied $(basename "$wp") to stremio-web (restored on exit)"
+  done
+  # The lockfile changed, so node_modules must be refreshed against it.
+  (cd "$WEB_DIR" && pnpm install --frozen-lockfile > "$ROOT/.build-web-install.log" 2>&1) \
+    || { tail -20 "$ROOT/.build-web-install.log" >&2; die "pnpm install failed"; }
+else
+  [ -d "$WEB_DIR/node_modules" ] || (cd "$WEB_DIR" && pnpm install --frozen-lockfile > "$ROOT/.build-web-install.log" 2>&1) \
+    || { tail -20 "$ROOT/.build-web-install.log" >&2; die "pnpm install failed"; }
+fi
 
 # Audit: upstream stremio-web@v6.3.2 declares 0.71.2 in package.json; we ship the pinned
 # core-web (CORE_WEB_TAG). Overlay the locally built package (dist + package.json) so the

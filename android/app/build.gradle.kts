@@ -154,6 +154,16 @@ dependencies {
     // uses the platform verifier and aborts unless initialized with the app Context.
     implementation(files("libs/rustls-platform-verifier-0.1.1.aar"))
 
+    // Transitively pulled in by media3-common at 33.3.1-android, which is affected by
+    // GHSA-xxph-c9ww-hj94 (uncontrolled allocation during Java deserialization of
+    // CompactHashMap/CompactHashSet/MapMakerInternalMap). 33.7.2-android is the first fixed
+    // release; we pin 33.8.0-android. R8 strips the unused parts in release builds.
+    configurations.configureEach {
+        resolutionStrategy {
+            force("com.google.guava:guava:33.8.0-android")
+        }
+    }
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

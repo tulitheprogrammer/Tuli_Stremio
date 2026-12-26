@@ -102,6 +102,8 @@ check_patches() {
     [ -d "$dir" ] || continue
     case "$(basename "$dir")" in
       stream-server) subj="$ROOT/vendor/stream-server" ;;
+      stremio-core) subj="$ROOT/upstream/stremio-core" ;;
+      stremio-web) subj="$ROOT/upstream/stremio-web" ;;
       *) echo "  SKIP unknown patch target: $(basename "$dir")"; continue ;;
     esac
     tmp="$(mktemp -d)"

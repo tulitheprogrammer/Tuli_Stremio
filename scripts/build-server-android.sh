@@ -132,19 +132,26 @@ for abi in "${ABIS[@]}"; do
   mkdir -p "$JNI_OUT/$abi"
   cp -f "$so" "$JNI_OUT/$abi/libstream_server.so"
 
-  # The C++ runtime: libstream_server.so links NEEDED libc++_shared.so (C++ code from the
-  # openssl-src vendored build / crate build scripts). Package the NDK's shared STL next to it
-  # for this ABI, exactly once per ABI, so the Android linker resolves it from the APK.
+  # The C++ runtime: when libstream_server.so has NEEDED libc++_shared.so (C++ code from the
+  # vendored openssl-src build or other build scripts), package the NDK's shared STL next to
+  # it for this ABI. After the 0007 advisory upgrades the armeabi-v7a build no longer links it,
+  # so stage it only when the ELF actually needs it and remove any stale copy otherwise.
   case "$abi" in
     arm64-v8a) ndk_triple="aarch64-linux-android" ;;
     x86_64) ndk_triple="x86_64-linux-android" ;;
     armeabi-v7a) ndk_triple="arm-linux-androideabi" ;;
     *) die "no libc++_shared.so mapping for ABI $abi" ;;
   esac
-  cxx_shared="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path "*/sysroot/usr/lib/$ndk_triple/libc++_shared.so" -type f 2>/dev/null | head -1)"
-  [ -n "$cxx_shared" ] || die "libc++_shared.so not found in NDK sysroot for $ndk_triple"
-  cp -f "$cxx_shared" "$JNI_OUT/$abi/libc++_shared.so"
-  note "Staged $abi: $(ls -lh "$JNI_OUT/$abi/libstream_server.so" | awk '{print $5}') libstream_server.so + libc++_shared.so"
+  NEEDED_READELF="$(find "$ANDROID_NDK_HOME" -name llvm-readelf \( -type f -o -type l \) 2>/dev/null | head -1 || true)"
+  if [ -n "$NEEDED_READELF" ] && "$NEEDED_READELF" -d "$so" | grep -Fq "libc++_shared.so"; then
+    cxx_shared="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path "*/sysroot/usr/lib/$ndk_triple/libc++_shared.so" -type f 2>/dev/null | head -1)"
+    [ -n "$cxx_shared" ] || die "libc++_shared.so not found in NDK sysroot for $ndk_triple"
+    cp -f "$cxx_shared" "$JNI_OUT/$abi/libc++_shared.so"
+    note "Staged $abi: $(ls -lh "$JNI_OUT/$abi/libstream_server.so" | awk '{print $5}') libstream_server.so + libc++_shared.so"
+  else
+    rm -f "$JNI_OUT/$abi/libc++_shared.so"
+    note "Staged $abi: $(ls -lh "$JNI_OUT/$abi/libstream_server.so" | awk '{print $5}') libstream_server.so (no libc++_shared.so needed)"
+  fi
 done
 
 # --- Verify staging (ELF ABI, stripping, JNI symbols) ------------------------------------
@@ -166,13 +173,21 @@ for abi in "${ABIS[@]}"; do
   [ "$syms" -ge 3 ] || die "$abi: expected >=3 JNI entry points, found $syms"
   has_symtab="$("$NDK_READELF" -S "$f" | awk '/\.symtab/{n++} END{print n+0}')"
   needed="$("$NDK_READELF" -d "$f" | awk '/NEEDED/{print $NF}' | tr '\n' ' ')"
-  for dep in libc++_shared.so libdl.so libm.so libc.so; do
+  for dep in libdl.so libm.so libc.so; do
     case "$needed" in *"[$dep]"*) ;; *) die "$abi: expected NEEDED $dep, got: $needed" ;; esac
   done
+  # libc++_shared.so is allowed and required exactly when the ELF links it.
+  has_cxx_need=0
+  case "$needed" in *"libc++_shared.so"*) has_cxx_need=1 ;; esac
+  if [ "$has_cxx_need" = "1" ]; then
+    [ -f "$JNI_OUT/$abi/libc++_shared.so" ] || die "$abi: ELF needs libc++_shared.so but it was not staged"
+  else
+    [ -f "$JNI_OUT/$abi/libc++_shared.so" ] && die "$abi: stray libc++_shared.so staged but ELF does not need it"
+  fi
   for bad in libtorrent-rasterbar.so libssl.so libcrypto.so; do
     case "$needed" in *"[$bad]"*) die "$abi: unexpected shared dependency $bad" ;; esac
   done
-  echo "  OK $abi: ELF=$arch jni_symbols=$syms symtab_present=$has_symtab libc++_shared=$( [ -f "$JNI_OUT/$abi/libc++_shared.so" ] && echo staged || echo MISSING ) size=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f")"
+  echo "  OK $abi: ELF=$arch jni_symbols=$syms symtab_present=$has_symtab libc++_shared=$( [ "$has_cxx_need" = "1" ] && echo staged || echo not-needed ) size=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f")"
   if [ "$has_symtab" != "0" ] && [ -n "$NDK_STRIP" ]; then
     echo "  WARN $abi: debug symbols present despite strip=true in profile (check Cargo.toml profile)"
   fi

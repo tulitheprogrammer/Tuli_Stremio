@@ -21,8 +21,8 @@ android/                     Gradle project: app module (Kotlin, Media3, WebView
     webview/OriginPolicy.kt  pure URL admission policy (unit tested)
     server/                  StreamingServerService (foreground), ServerSupervisor, JNI, LogRing
     player/                  NativePlayer interface, ExoNativePlayer (Media3), NativePlayerActivity
-scripts/                     sync-upstream / build-server-android / build-web-assets / verify-apk
-docs/                        audit + build environment + patches + release notes
+scripts/                     sync-upstream / build-server-android / build-web-assets / verify-apk / verify-server-smoke
+docs/                        security-audit, emulators, verification, build-environment, patches, phase-0-audit
 pins.env                     pinned upstream SHAs and SDK levels
 refs/                        untracked read-only reference checkout (Phase 0 audit)
 ```
@@ -85,13 +85,25 @@ for the reference audit.
 - Native playback is behind `NativePlayer` so libVLC/MPV can be swapped in without touching the
   WebView host.
 
+## Security audit
+
+External modules are audited with `osv-scanner` (OSV/RUSTSEC/GHSA) on the *shipped* dependency
+graphs (Rust crates compiled into `libstream_server.so`, wasm32 crates in the core WASM, npm
+production closure, Gradle runtime classpath). Reachable advisories with a fixed release were
+remediated via isolated patches (`patches/stream-server/0007-*`, `patches/stremio-core/0001-*`,
+`patches/stremio-web/0001-*`, Gradle guava force). See `docs/security-audit.md` for inventory,
+before/after numbers, and accepted-risk reasoning for the remaining items. Re-audit steps are
+in §6 of that file; raw scan data in `docs/security-evidence/`.
+
 ## Known limitations (as built)
 
-- **No device/emulator attached during this build**, so instrumented tests
-  (`connectedDebugAndroidTest`) and `verify-apk.sh --adb` are written but not executed here. The
-  JNI library is verified statically (ELF machine, 3 JNI exports, stripped) and the native server
-  code is the upstream v0.1.8 librqbit build with the minimal patch series in
-  `patches/stream-server/`.
+- On-device verification ran on emulators, not a physical device: API 35 arm64 (`tuli_test`) and
+  API 24 arm64 (`tuli_test_api24`) both pass `verify-apk.sh --adb` and the 5 instrumented tests
+  (`docs/emulators.md`). The x86_64 emulator cannot boot on an Apple Silicon host (QEMU2 cross-arch
+  unsupported); the x86_64 split is verified statically only. On the API 24 image the system
+  WebView is Chromium 52 and cannot parse the modern JS bundle, so the native server/FGS are
+  verified there but the web UI is not (real API 24 devices with an up-to-date WebView are needed
+  to exercise the UI).
 - The `libtorrent` backend is **not** built by default (needs vcpkg + Android libtorrent +
   OpenSSL; `BACKEND=libtorrent` is supported by the script when those are provided).
 - HLS streams are left to the web player by default (`TULI.nativeHls` gate) so upstream

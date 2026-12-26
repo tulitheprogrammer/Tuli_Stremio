@@ -1,7 +1,28 @@
 # Verification Record (Phases 0–5)
 
-Date: 2026-12-26. Host: macOS 26, arm64 (Apple M4). Device used for on-device checks:
-Android 15 (API 35) `default;arm64-v8a` emulator (`tuli_test`), WebView 124.0.6367.219.
+Date: 2026-12-26. Host: macOS 26, arm64 (Apple M4). Devices used for on-device checks:
+Android 15 (API 35) `default;arm64-v8a` emulator (`tuli_test`, WebView 124.0.6367.219) and
+Android 7.0 (API 24) `default;arm64-v8a` emulator (`tuli_test_api24`, minSdk floor).
+See `docs/emulators.md` for the emulator matrix (the x86_64 image cannot boot on an Apple
+Silicon host) and `docs/security-audit.md` for the external-module audit.
+
+## Post-audit re-verification (dependency upgrades, patch 0007)
+
+After the security audit upgraded the Rust/npm/Gradle dependencies (`patches/stream-server/0007-*`,
+`patches/stremio-core/0001-*`, `patches/stremio-web/0001-*`, Gradle guava force):
+
+- `scripts/build-server-android.sh --abi arm64-v8a --abi x86_64 --abi armeabi-v7a` → clean
+  build, all 3 ABIs OK (after the cxx bump the C++ bridge symbol prefix must match: `cxx`,
+  `cxx-build`, `cxx-gen` all at 1.0.206/0.7.206; stale target artifacts caused a `dlopen`
+  failure `cxxbridge1$206$FreeString` which a clean rebuild fixed).
+- `:app:testDebugUnitTest` (14), `:app:assembleDebug`, `:app:assembleDebugAndroidTest`,
+  `:app:assembleRelease` (R8) → BUILD SUCCESSFUL.
+- `scripts/verify-apk.sh --all android/app/build/outputs/apk/release` → all 4 splits PASS.
+- API 35 arm64: `verify-apk.sh ... --adb` → PASS, `verify-server-smoke.sh --adb` → `OK (5 tests)`,
+  release APK installs and boots the upstream Stremio UI (screenshot check).
+- API 24 arm64: `verify-apk.sh ... --adb` → PASS (probe via `adb forward` + host curl:
+  `HTTP/1.1 200 OK`), `verify-server-smoke.sh --adb` → `OK (5 tests)`.
+- `scripts/sync-upstream.sh --check-patches` → all 9 patches apply cleanly to the pinned trees.
 
 ## Phase 0 — Reference audit
 

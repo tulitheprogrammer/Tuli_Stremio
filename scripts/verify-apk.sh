@@ -156,13 +156,22 @@ check_apk() {
     esac
   done < "$tmp/sos.txt"
   for abi in $abis_in_apk; do
-    grep -qx "lib/$abi/libc++_shared.so" "$tmp/sos.txt" || fail "lib/$abi/libc++_shared.so missing (required by libstream_server.so NEEDED)"
-  done
-  for abi in $abis_in_apk; do
     grep -qx "lib/$abi/libstream_server.so" "$tmp/sos.txt" || fail "lib/$abi/libstream_server.so missing (present libraries: $(grep "^lib/$abi/" "$tmp/sos.txt" | tr '\n' ' '))"
   done
   # Extract libs and check ELF machine + JNI exports when llvm-readelf is available.
   "$UNZIP" -q -o "$apk" 'lib/*/libstream_server.so' -d "$tmp/x" 2>/dev/null || true
+  # libc++_shared.so must be packaged exactly for the ABIs whose libstream_server.so links it
+  # (after dependency upgrades the armeabi-v7a ELF no longer links it).
+  if [ -n "$NDK_READELF" ]; then
+    for abi in $abis_in_apk; do
+      local f="$tmp/x/lib/$abi/libstream_server.so"
+      if [ -f "$f" ] && "$NDK_READELF" -d "$f" 2>/dev/null | grep -Fq "libc++_shared.so"; then
+        grep -qx "lib/$abi/libc++_shared.so" "$tmp/sos.txt" || fail "lib/$abi/libc++_shared.so missing (required by libstream_server.so NEEDED)"
+      else
+        grep -qx "lib/$abi/libc++_shared.so" "$tmp/sos.txt" && fail "lib/$abi/libc++_shared.so packaged but not needed by libstream_server.so"
+      fi
+    done
+  fi
   if [ -n "$NDK_READELF" ]; then
     for abi in $abis_in_apk; do
       local f="$tmp/x/lib/$abi/libstream_server.so"
@@ -271,14 +280,24 @@ adb_smoke() {
   # device itself (toybox nc), so it verifies the on-device 127.0.0.1 binding. A printf with
   # \r\n through `adb shell` quoting is unreliable on toybox sh, so write the request once.
   adb_cmd shell "printf 'GET /settings HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' > /data/local/tmp/tuli-probe.txt"
-  local ready=0 probe_out=""
+  # Probe strategy:
+  #  1) on-device `nc` (toybox) with the request written to /data/local/tmp — works on modern emulators
+  #  2) fallback: `adb forward tcp:<host> tcp:11470` + `curl` on the host — needed where the device's
+  #     `nc` prints nothing (seen on the API 24 emulator) or is absent.
+  local ready=0 probe_out="" probe_via=""
+  local host_port=$(( 21470 + (RANDOM % 1000) ))
   for _ in $(seq 1 20); do
-    probe_out="$(adb_cmd shell "nc -w 2 127.0.0.1 11470 < /data/local/tmp/tuli-probe.txt 2>/dev/null" 2>/dev/null | tr -d '\r' || true)"
-    if printf '%s' "$probe_out" | grep -q '^HTTP/1\.[01] [1-4][0-9][0-9]'; then ready=1; break; fi
+    probe_out="$(adb_cmd shell "/system/xbin/nc -w 2 127.0.0.1 11470 < /data/local/tmp/tuli-probe.txt 2>/dev/null" 2>/dev/null | tr -d '\r' || true)"
+    if printf '%s' "$probe_out" | grep -q '^HTTP/1\.[01] [1-4][0-9][0-9]'; then ready=1; probe_via="on-device nc"; break; fi
+    if command -v curl >/dev/null 2>&1 && adb_cmd forward "tcp:$host_port" tcp:11470 >/dev/null 2>&1; then
+      probe_out="$(curl -sS -m 2 -D - -o /dev/null "http://127.0.0.1:$host_port/settings" 2>/dev/null | tr -d '\r' || true)"
+      adb_cmd forward --remove "tcp:$host_port" >/dev/null 2>&1 || true
+      if printf '%s' "$probe_out" | grep -q '^HTTP/1\.[01] [1-4][0-9][0-9]'; then ready=1; probe_via="adb-forward + host curl"; break; fi
+    fi
     sleep 1
   done
   if [ "$ready" = "1" ]; then
-    ok "loopback 127.0.0.1:11470 answered on device: $(printf '%s' "$probe_out" | awk 'NR==1{print; exit}')"
+    ok "loopback 127.0.0.1:11470 answered ($probe_via): $(printf '%s' "$probe_out" | awk 'NR==1{print; exit}')"
   else
     fail "loopback server did not answer within 20s (last probe: ${probe_out:-<empty>})"
     adb_cmd logcat -d -s TuliServer:* TuliMainActivity:* AndroidRuntime:E | tail -40 >&2 || true
@@ -290,8 +309,14 @@ adb_smoke() {
   # Stop: force-stop the app, then confirm the port is closed (process death stops the server).
   adb_cmd shell am force-stop "$pkg"
   sleep 2
-  local after_out
-  after_out="$(adb_cmd shell "nc -w 2 127.0.0.1 11470 < /data/local/tmp/tuli-probe.txt 2>/dev/null" 2>/dev/null | tr -d '\r' || true)"
+  local after_out=""
+  if command -v curl >/dev/null 2>&1 && adb_cmd forward "tcp:$host_port" tcp:11470 >/dev/null 2>&1; then
+    after_out="$(curl -sS -m 2 -D - -o /dev/null "http://127.0.0.1:$host_port/settings" 2>/dev/null | tr -d '\r' || true)"
+    adb_cmd forward --remove "tcp:$host_port" >/dev/null 2>&1 || true
+  fi
+  if [ -z "$after_out" ]; then
+    after_out="$(adb_cmd shell "/system/xbin/nc -w 2 127.0.0.1 11470 < /data/local/tmp/tuli-probe.txt 2>/dev/null" 2>/dev/null | tr -d '\r' || true)"
+  fi
   if printf '%s' "$after_out" | grep -q '^HTTP/1\.[01] [1-4][0-9][0-9]'; then
     fail "127.0.0.1:11470 still answering after force-stop"
   else
