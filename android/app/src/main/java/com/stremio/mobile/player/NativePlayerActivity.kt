@@ -1,19 +1,15 @@
 package com.stremio.mobile.player
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Bundle
-import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import kotlinx.coroutines.CoroutineScope
@@ -27,20 +23,22 @@ import kotlinx.coroutines.launch
 /**
  * Full-screen native playback activity backed by [ExoNativePlayer] (Media3/ExoPlayer).
  *
- * The web layer hands over a loopback stream URL through `TuliNative.play(json)`; the
+ * The web layer hands over a stream URL through `TuliNative.play(json)`; the
  * [com.stremio.mobile.MainActivity] validates it and launches this activity. Keeping the
  * native player in its own activity means it survives WebView re-layouts and integrates with
  * Android TV / leanback remote DPAD controls without touching the React UI.
+ *
+ * There is deliberately no on-screen control bar: the activity renders video full-screen and
+ * remote keys drive playback directly (OK / media keys toggle play-pause, BACK closes).
  */
 class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
 
     private lateinit var player: NativePlayer
     private lateinit var container: FrameLayout
     private lateinit var statusText: TextView
-    private lateinit var controls: LinearLayout
-    private lateinit var playPause: Button
     private var progressJob: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var isPlaying = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,27 +52,10 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
             gravity = Gravity.CENTER
             visibility = TextView.GONE
         }
-        playPause = Button(this).apply {
-            text = "Pause"
-            setOnClickListener { togglePlayPause() }
-        }
-        val close = Button(this).apply {
-            text = "Close"
-            setOnClickListener { finish() }
-        }
-        controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(32, 16, 32, 16)
-            setBackgroundColor(Color.argb(140, 0, 0, 0))
-            addView(playPause, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(close, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.addView(container, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(statusText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        root.addView(controls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
         setContentView(root)
 
@@ -97,16 +78,6 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
         }
     }
 
-    private fun togglePlayPause() {
-        if (playPause.text == "Pause") {
-            player.pause()
-            playPause.text = "Play"
-        } else {
-            player.play()
-            playPause.text = "Pause"
-        }
-    }
-
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlayPause(); return true }
@@ -115,6 +86,14 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
             KeyEvent.KEYCODE_BACK -> { finish(); return true }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun togglePlayPause() {
+        if (isPlaying) {
+            player.pause()
+        } else {
+            player.play()
+        }
     }
 
     override fun onStop() {
@@ -150,7 +129,7 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
     }
 
     override fun onStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
-        playPause.text = if (isPlaying) "Pause" else "Play"
+        this.isPlaying = isPlaying
         if (isBuffering) {
             statusText.text = "Buffering…"
             statusText.visibility = TextView.VISIBLE
