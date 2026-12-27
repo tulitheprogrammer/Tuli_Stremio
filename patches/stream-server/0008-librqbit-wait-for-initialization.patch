@@ -1,0 +1,30 @@
+--- a/enginefs/src/backend/librqbit.rs
++++ b/enginefs/src/backend/librqbit.rs
+@@ -281,6 +281,27 @@
+         _bitrate: Option<u64>,
+         _intent: crate::backend::priorities::PlaybackIntent,
+     ) -> Result<Box<dyn FileStreamTrait>> {
++        // A freshly added magnet starts in Initializing: the initial piece check runs
++        // asynchronously and `stream()` bails with "invalid state: initializing" until
++        // that finishes. Without waiting, the very first stream request after adding a
++        // torrent 404s ("get_file returned none after stream start"), which the web
++        // player surfaces as "Video is not supported" until the user retries.
++        match tokio::time::timeout(
++            Duration::from_secs(30),
++            self.handle.wait_until_initialized(),
++        )
++        .await
++        {
++            Ok(Ok(())) => {}
++            Ok(Err(err)) => {
++                return Err(err.context("librqbit: torrent failed to initialize"));
++            }
++            Err(_) => {
++                return Err(anyhow::anyhow!(
++                    "librqbit: timed out waiting for torrent initialization"
++                ));
++            }
++        }
+         let stream = self
+             .handle
+             .clone()
