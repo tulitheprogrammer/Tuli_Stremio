@@ -84,6 +84,7 @@ only if its version does not match). If the UI breaks against 0.72.0, pin `strem
 | `0004-librqbit-enginefs-api-compat.patch` | Implements the `BackendEngineFS<LibrqbitBackend>` methods that `server` calls unconditionally but upstream only implemented for `libtorrent`: `new_disk_backed`, `new_with_storage`, `update_speed_profile`, `update_torrent_settings`, `set_seeding_enabled`, `seeding_enabled`, `focus_torrent`, `resume_all_torrents`, `pause_all_torrents`, `set_streaming_mode`. |
 | `0005-librqbit-dht-persistence-path.patch` | librqbit's default DHT persistence file comes from `dirs::config_dir()`, which is `None` on Android → `Session::new` fails with "error initializing persistent DHT". Pins `PersistentDhtConfig { config_filename: Some(download_dir/dht.json) }`. |
 | `0006-android-rustls-platform-verifier-init.patch` | Adds `rustls-platform-verifier = "0.7.0"` (Android target) and a `context: JObject` first JNI argument to `startServerNative`, calling `rustls_platform_verifier::android::init_with_env` before starting. Without it the process aborts with "Expect rustls-platform-verifier to be initialized" on the first HTTPS request (reqwest 0.13 → rustls → platform verifier). The Kotlin `JniStreamingServerController.startServerNative` signature passes `Context`; the companion Kotlin component (`android/app/libs/rustls-platform-verifier-0.1.1.aar`, copied from the crate's local maven repo in the cargo registry, MIT OR Apache-2.0) is a Gradle dependency. Same approach as `perpetus/stream-server`. |
+| `0008-librqbit-wait-for-initialization.patch` | `enginefs/src/backend/librqbit.rs`: a freshly added magnet starts in `Initializing`; `stream()` bails with "invalid state: initializing" until the initial piece check finishes, so the first stream request 404s ("get_file returned none after stream start") and the web player shows "Video is not supported" until retried. Waits (30s timeout) on `wait_until_initialized()` before streaming. |
 
 
 ## Dependency advisory patches (added 2026-12-26, see docs/security-audit.md)
@@ -93,6 +94,12 @@ only if its version does not match). If the UI breaks against 0.72.0, pin `strem
 | `patches/stream-server/0007-dependency-advisory-upgrades.patch` | `vendor/stream-server` | `Cargo.lock` upgrades for every reachable advisory with a fixed release (`zip` 9.10.1, `rustls` 0.23.49, `rustls-webpki` 0.103.17, `zstd*` 0.14.6, `quick-xml` 0.41.0, `serde_json` 1.0.157, `serde_bencode` 0.2.5, `h2` 0.4.21, `tokio` 1.54.2, `url` 2.5.9, `cxx` 1.0.206, `cookie` 0.18.4, `lru` 0.18.2, `crossbeam-epoch` 0.9.21, `event-listener` 5.4.2, `anyhow` 1.0.105, `ctutils` 0.4.4, `rustix` 1.1.6) plus `server/Cargo.toml` (`quick-xml`, `zip`) and a 2-line `zip` 9 API fix in `server/src/ffmpeg_setup.rs`. Requires a clean target-dir rebuild (the `cxx` symbol ABI changes). |
 | `patches/stremio-core/0001-dependency-advisory-upgrades.patch` | `upstream/stremio-core` | `Cargo.lock`: `serde_bencode` 0.2.5, `serde_with` 3.21.0 (WASM graph). |
 | `patches/stremio-web/0001-npm-advisory-upgrades.patch` | `upstream/stremio-web` | pnpm overrides `qs` 6.17.2, `@remix-run/router` 1.23.4, `@babel/runtime` 7.29.2; `react-router`/`react-router-dom` 6.30.6; regenerated `pnpm-lock.yaml`. |
+
+## TV-adaptation patch (added 2026-12-27)
+
+| Patch | Target | Purpose |
+|---|---|---|
+| `patches/stremio-web/0002-remove-series-search-input.patch` | `upstream/stremio-web` | `Details/Videos/Videos.tsx`: removes the episode `search videos` `<Search>` input (and its client-side filter state) from the series/season videos panel. Upstream is desktop-first: on Android TV the input received D-pad focus during normal navigation and popped the soft keyboard. |
 
 Gradle: `com.google.guava:guava:33.8.0-android` is forced in `android/app/build.gradle.kts`
 (media3-common pulls the vulnerable 33.3.1-android).
