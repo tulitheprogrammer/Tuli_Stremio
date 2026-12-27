@@ -101,7 +101,18 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
+                // Ask the web layer first: it knows about the QR overlay, open
+                // player control focus, and in-app history. It returns "false"
+                // when already at the root route, so BACK there exits.
+                webView.evaluateJavascript(
+                    "(typeof window.tuliHandleBack === 'function') ? window.tuliHandleBack() : null"
+                ) { result ->
+                    when (result) {
+                        "true" -> Unit
+                        "false" -> finish()
+                        else -> if (webView.canGoBack()) webView.goBack() else finish()
+                    }
+                }
             }
         })
 
