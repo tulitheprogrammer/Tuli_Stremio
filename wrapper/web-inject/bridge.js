@@ -44,15 +44,21 @@
         return /\.m3u8(\?|#|$)/i.test(url || '');
     }
 
+    /** Direct https media URLs handed out by addons / debrid services (Comet, TorBox, ...). */
+    function isDirectHttps(url) {
+        return /^https:\/\//i.test(url || '');
+    }
+
     var bridge = {
         available: hasNative(),
         loopbackOrigin: (TULI.loopback && TULI.loopback.origin) || 'http://127.0.0.1:11470',
         isLoopbackUrl: isLoopbackUrl,
+        isDirectHttps: isDirectHttps,
 
         /** Hand a stream URL to the native Media3 player. Returns true if accepted. */
         playNative: function (url, opts) {
             if (!hasNative()) return false;
-            if (!isLoopbackUrl(url)) return false;
+            if (!isLoopbackUrl(url) && !isDirectHttps(url)) return false;
             opts = opts || {};
             var payload = {
                 url: String(url),
@@ -146,6 +152,81 @@
     } catch (e) {
         console.warn('TuliBridge: MutationObserver unavailable', e);
     }
+
+    // --- Native fallback for "Video is not supported" on direct https streams ----------------
+    // stremio-web routes every stream through the streaming server probe/transcode. For direct
+    // https file URLs resolved by debrid addons (Comet/TorBox/RealDebrid) the probe fails on
+    // Android (no ffmpeg bundled) and Chromium cannot decode E-AC3/HEVC tracks anyway. When the
+    // web player surfaces the HTML5 "Video is not supported" error (code 83), hand the selected
+    // direct https stream URL to the native Media3 player, which uses the TV's decoders.
+    var lastHandedUrl = null;
+    var handingOff = false;
+
+    function findErrorLayer() {
+        var els = document.querySelectorAll('[class*="error-layer"]');
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (el.offsetParent !== null && /not supported/i.test(el.innerText || '')) return el;
+        }
+        return null;
+    }
+
+    function selectedPlayerStream() {
+        try {
+            if (!window.core || typeof window.core.getState !== 'function') return Promise.resolve(null);
+            return Promise.resolve(window.core.getState('player')).then(function (p) {
+                if (!p || !p.selected || !p.selected.stream) return null;
+                return {
+                    url: p.selected.stream.url || '',
+                    name: p.selected.stream.name || '',
+                    title: p.title || '',
+                    subtitles: Array.isArray(p.subtitles) ? p.subtitles : []
+                };
+            }).catch(function () { return null; });
+        } catch (e) {
+            return Promise.resolve(null);
+        }
+    }
+
+    function maybeHandOffUnsupported() {
+        if (!hasNative() || handingOff) return;
+        if (!findErrorLayer()) return;
+        handingOff = true;
+        selectedPlayerStream().then(function (sel) {
+            handingOff = false;
+            if (!sel || !isDirectHttps(sel.url)) return;
+            if (lastHandedUrl === sel.url) return;
+            // Only hand off actual media files, not HLS manifests (web player handles HLS).
+            if (isHls(sel.url)) return;
+            var subtitles = (sel.subtitles || []).slice(0, 20).map(function (s) {
+                return { url: String(s.url || ''), lang: String(s.lang || ''), label: String(s.label || s.lang || '') };
+            });
+            var ok = bridge.playNative(sel.url, {
+                title: sel.title || sel.name,
+                startPositionMs: 0,
+                subtitles: subtitles
+            });
+            if (ok) {
+                lastHandedUrl = sel.url;
+                // Return the web UI to the previous route so BACK from the native player lands
+                // on the details page rather than the "Video is not supported" error screen.
+                try {
+                    if (typeof window.tuliHandleBack === 'function') window.tuliHandleBack();
+                } catch (e) { /* ignore */ }
+            }
+        });
+    }
+
+    try {
+        var errObserver = new MutationObserver(function () {
+            if (handingOff) return;
+            if (findErrorLayer()) maybeHandOffUnsupported();
+        });
+        errObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+        window.addEventListener('hashchange', function () {
+            if (!/^#\/player(\/|\?|$)/.test(window.location.hash || '')) lastHandedUrl = null;
+        });
+    } catch (e) { /* ignore */ }
 
     // Tell the native host that the injected layer is alive (used by MainActivity logs/tests).
     try {

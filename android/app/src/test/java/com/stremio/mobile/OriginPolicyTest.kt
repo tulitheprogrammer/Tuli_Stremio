@@ -45,11 +45,15 @@ class OriginPolicyTest {
     }
 
     @Test
-    fun nativePlaybackOnlyFromLoopback() {
+    fun nativePlaybackLoopbackAndDirectHttps() {
         assertTrue(OriginPolicy.isAllowedNativePlaybackUrl("http://127.0.0.1:11470/deadbeef/0"))
         assertTrue(OriginPolicy.isAllowedNativePlaybackUrl("http://127.0.0.1:11470/hlsv2/master.m3u8?id=1"))
-        assertFalse(OriginPolicy.isAllowedNativePlaybackUrl("https://example.com/video.mp4"))
+        // Direct https streams resolved by debrid addons (Comet/TorBox) are allowed.
+        assertTrue(OriginPolicy.isAllowedNativePlaybackUrl("https://comet.feels.legal/eyJ.../playback/abc/0/1"))
+        assertTrue(OriginPolicy.isAllowedNativePlaybackUrl("https://nexus-286.weur.tb-cdn.st/dld/x?token=y"))
+        // Cleartext, local-network and non-web schemes are rejected.
         assertFalse(OriginPolicy.isAllowedNativePlaybackUrl("http://example.com/"))
+        assertFalse(OriginPolicy.isAllowedNativePlaybackUrl("http://192.168.1.10/video.mp4"))
         assertFalse(OriginPolicy.isAllowedNativePlaybackUrl("file:///sdcard/x.mp4"))
         assertFalse(OriginPolicy.isAllowedNativePlaybackUrl(null))
     }

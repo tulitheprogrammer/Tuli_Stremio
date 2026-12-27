@@ -73,10 +73,16 @@ object OriginPolicy {
     }
 
     /**
-     * Validates a playback URL handed from the web layer to the native player. The native
-     * player is only allowed to stream from the loopback server (HTTP range or HLS). This
-     * prevents the web layer (which renders untrusted addon content) from making the native
-     * player fetch arbitrary origins.
+     * Validates a playback URL handed from the web layer to the native player. Allowed:
+     *  - the loopback streaming server (HTTP range or HLS), and
+     *  - direct https stream URLs resolved by addons/debrid services (Comet/TorBox/RealDebrid).
+     *    Those are MKV/MP4 files with tracks (E-AC3/HEVC) that Chromium/WebView cannot decode but
+     *    the TV's native decoders can. Plain http is rejected so the web layer (untrusted addon
+     *    content) cannot downgrade to cleartext or reach local-network origins.
      */
-    fun isAllowedNativePlaybackUrl(url: String?): Boolean = isLoopbackServer(url)
+    fun isAllowedNativePlaybackUrl(url: String?): Boolean {
+        if (isLoopbackServer(url)) return true
+        val origin = originOf(url) ?: return false
+        return origin.startsWith("https://")
+    }
 }
