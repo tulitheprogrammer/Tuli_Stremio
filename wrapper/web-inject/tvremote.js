@@ -38,7 +38,18 @@
             '  opacity: 0 !important;',
             '  pointer-events: none !important;',
             '}',
-            /* Bound the seasonal Stremio symbol fallback in the player loader */
+            /* The player's side-drawer button (chevron at the right edge) is not
+               reachable with the remote and only clutters the loader; hide it. */
+            '[class*="player-container"] [class*="side-drawer-button-layer"] {',
+            '  display: none !important;',
+            '}',
+            /* Hide the web player error layer while a native-player hand-off is in
+               progress, so "Video is not supported" never flashes on screen. */
+            'body.tuli-handoff-active [class*="error-layer"] {',
+            '  display: none !important;',
+            '}',
+            /* Bound the Stremio symbol fallback in the player loader and keep the
+               plain Stremio symbol instead of the seasonal (santa hat) artwork. */
             '[class*="buffering-layer"] img[class*="fallback"],',
             '[class*="buffering-layer"] img[class*="logo"] {',
             '  max-width: 12rem !important;',
@@ -48,7 +59,13 @@
             '  object-fit: contain !important;',
             '}',
             '[class*="buffering-layer"] img[class*="fallback"] {',
-            '  content: var(--stremio-symbol, normal);',
+            '  content: normal !important;',
+            '}',
+            /* Leave room below the fixed horizontal nav bar when spatial navigation
+               scrolls a board row into view (otherwise the thumb top is cut off). */
+            '[class*="board-content"] {',
+            '  scroll-padding-top: calc(var(--horizontal-nav-bar-size, 5.5rem) + 1rem) !important;',
+            '  scroll-padding-bottom: 6rem !important;',
             '}'
         ].join('\n');
         var style = document.createElement('style');
@@ -216,6 +233,36 @@
         }
     }
 
+    /* ---- board: keep the focused thumb clear of the fixed nav bar ---------
+     * The spatial-navigation polyfill calls element.scrollIntoView() when a
+     * candidate is only partially visible, aligning the thumb's top with the
+     * scrollport's top edge — which sits underneath the transparent nav/search
+     * bar, so the top of the thumb is cut off. scroll-padding-top (injected
+     * via CSS) fixes most scrollIntoView() calls; this guard handles the rest
+     * (e.g. the 40px fallback scroll) by nudging the focused element down
+     * whenever its top edge is hidden behind the nav bar. */
+    function keepFocusedThumbVisible() {
+        try {
+            var a = document.activeElement;
+            if (!a || a === document.body || a === document.documentElement) return;
+            var content = a.closest('[class*="board-content"]');
+            if (!content) return;
+            var nav = document.querySelector('[class*="horizontal-nav-bar"]');
+            var navBottom = nav ? nav.getBoundingClientRect().bottom : 0;
+            var contentTop = content.getBoundingClientRect().top;
+            var safeTop = Math.max(navBottom, contentTop);
+            var rect = a.getBoundingClientRect();
+            if (rect.height <= 0) return;
+            if (rect.top < safeTop) {
+                var delta = safeTop - rect.top + 4;
+                content.scrollTop = Math.max(0, content.scrollTop - delta);
+            } else if (rect.bottom > content.getBoundingClientRect().bottom) {
+                var over = rect.bottom - content.getBoundingClientRect().bottom + 4;
+                content.scrollTop = content.scrollTop + over;
+            }
+        } catch (e) { /* ignore */ }
+    }
+
     /* ---- details page: keep the episode-search input out of D-pad focus --- */
     function skipDetailsSearchInputs() {
         if (!isDetailsRoute()) return;
@@ -270,6 +317,7 @@
         updateBufferingState();
         skipDetailsSearchInputs();
         patchVideoPosters();
+        keepFocusedThumbVisible();
     }
     function scheduleTick() {
         if (ticking) return;
