@@ -83,7 +83,12 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlayPause(); return true }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { player.play(); return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { player.pause(); return true }
-            KeyEvent.KEYCODE_BACK -> { finish(); return true }
+            KeyEvent.KEYCODE_BACK -> {
+                // BACK hides the control bar first; only a second BACK exits the player.
+                if (player.hideControls()) return true
+                finish()
+                return true
+            }
         }
         return super.onKeyDown(keyCode, event)
     }

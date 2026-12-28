@@ -27,6 +27,16 @@ interface NativePlayer {
     /** Current position in ms, or 0 when nothing is loaded. */
     fun positionMs(): Long
 
+    /**
+     * Hides the on-screen control bar if it is currently visible.
+     * Returns true when controls were visible and have been hidden, false otherwise
+     * (used by BACK: first press hides controls, second press exits the player).
+     */
+    fun hideControls(): Boolean
+
+    /** True while the on-screen control bar is showing. */
+    fun controlsVisible(): Boolean
+
     /** Notified on player errors; the host can show a message while keeping the WebView alive. */
     fun setListener(listener: Listener?)
 

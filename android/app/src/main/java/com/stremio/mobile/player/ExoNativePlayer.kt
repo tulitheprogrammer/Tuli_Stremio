@@ -100,6 +100,14 @@ class ExoNativePlayer(private val context: Context) : NativePlayer, Player.Liste
 
     override fun positionMs(): Long = exo.currentPosition.coerceAtLeast(0L)
 
+    override fun hideControls(): Boolean {
+        if (!playerView.isControllerFullyVisible) return false
+        playerView.hideController()
+        return true
+    }
+
+    override fun controlsVisible(): Boolean = playerView.isControllerFullyVisible
+
     // --- Player.Listener ------------------------------------------------------------------
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         listener?.onStateChanged(isPlaying, exo.playbackState == Player.STATE_BUFFERING)
