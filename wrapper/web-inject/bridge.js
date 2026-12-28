@@ -188,16 +188,28 @@
         }
     }
 
+    function hideErrorLayer() {
+        // CSS in tvremote.js hides [class*="error-layer"] while body has this class.
+        try { document.body.classList.add('tuli-handoff-active'); } catch (e) { /* ignore */ }
+    }
+    function clearErrorLayerHide() {
+        try { document.body.classList.remove('tuli-handoff-active'); } catch (e) { /* ignore */ }
+    }
+
     function maybeHandOffUnsupported() {
         if (!hasNative() || handingOff) return;
         if (!findErrorLayer()) return;
+        // The error layer is on screen right now. Hide it synchronously (before the
+        // next paint) so "Video is not supported" never flashes while we resolve
+        // the stream URL and open the native player.
+        hideErrorLayer();
         handingOff = true;
         selectedPlayerStream().then(function (sel) {
             handingOff = false;
-            if (!sel || !isDirectHttps(sel.url)) return;
-            if (lastHandedUrl === sel.url) return;
+            if (!sel || !isDirectHttps(sel.url)) { clearErrorLayerHide(); return; }
+            if (lastHandedUrl === sel.url) { clearErrorLayerHide(); return; }
             // Only hand off actual media files, not HLS manifests (web player handles HLS).
-            if (isHls(sel.url)) return;
+            if (isHls(sel.url)) { clearErrorLayerHide(); return; }
             var subtitles = (sel.subtitles || []).slice(0, 20).map(function (s) {
                 return { url: String(s.url || ''), lang: String(s.lang || ''), label: String(s.label || s.lang || '') };
             });
@@ -213,6 +225,8 @@
                 try {
                     if (typeof window.tuliHandleBack === 'function') window.tuliHandleBack();
                 } catch (e) { /* ignore */ }
+            } else {
+                clearErrorLayerHide();
             }
         });
     }
@@ -224,7 +238,10 @@
         });
         errObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
         window.addEventListener('hashchange', function () {
-            if (!/^#\/player(\/|\?|$)/.test(window.location.hash || '')) lastHandedUrl = null;
+            if (!/^#\/player(\/|\?|$)/.test(window.location.hash || '')) {
+                lastHandedUrl = null;
+                clearErrorLayerHide();
+            }
         });
     } catch (e) { /* ignore */ }
 
