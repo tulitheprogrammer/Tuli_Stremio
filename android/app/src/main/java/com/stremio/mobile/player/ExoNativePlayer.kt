@@ -27,11 +27,22 @@ class ExoNativePlayer(private val context: Context) : NativePlayer, Player.Liste
     override val engineId: String = "exo"
 
     private val playerView: PlayerView = PlayerView(context).apply {
-        // We draw our own simple controls overlay inside MainActivity (the web UI remains the
-        // primary controls surface), but keep Media3's built-in controller available for
-        // touch/accessibility. It is hidden while the native overlay is up by the host.
         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         setKeepContentOnPlayerReset(true)
+        // Android TV remote usage: keep Media3's built-in control bar with the usual
+        // transport buttons, seek bar, position/duration, subtitle (CC) button and the
+        // settings gear (audio track / subtitle track / playback speed selection).
+        // Default auto-hide is kept; pressing DOWN (or any key) shows the bar again.
+        useController = true
+        controllerAutoShow = true
+        @Suppress("DEPRECATION")
+        setControllerHideOnTouch(false)
+        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+        setShowSubtitleButton(true)
+        setShowNextButton(false)
+        setShowPreviousButton(false)
+        setShowShuffleButton(false)
+        setShowVrButton(false)
     }
     private val exo: ExoPlayer = ExoPlayer.Builder(context).build().also {
         it.addListener(this)
@@ -64,6 +75,7 @@ class ExoNativePlayer(private val context: Context) : NativePlayer, Player.Liste
         exo.setMediaItem(builder.build(), request.startPositionMs.coerceAtLeast(0L))
         exo.prepare()
         exo.playWhenReady = true
+        playerView.showController()
     }
 
     override fun play() {
