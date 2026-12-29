@@ -11,9 +11,15 @@
 /upstream/stremio-core/target/
 /out/
 
-# Local toolchain / secrets
+# Local toolchain / secrets (never commit signing material or built packages)
 *.keystore
 *.jks
+keystore.properties
+*.apk
+*.aab
+app/build/
+android/app/build/
+dist/
 .DS_Store
 
 # Local read-only reference checkout (never shipped)
