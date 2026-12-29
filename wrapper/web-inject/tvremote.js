@@ -66,6 +66,20 @@
             '[class*="board-content"] {',
             '  scroll-padding-top: calc(var(--horizontal-nav-bar-size, 5.5rem) + 1rem) !important;',
             '  scroll-padding-bottom: 6rem !important;',
+            '}',
+            /* Make the board thumb Dismiss 'x' reachable with the remote: it is
+               shown on hover/focus-within only and lives in a div without tabindex. */
+            '[data-tuli-dismiss="1"] {',
+            '  outline: none !important;',
+            '}',
+            '[data-tuli-dismiss="1"]:focus,',
+            '[class*="meta-item"]:has([data-tuli-dismiss="1"]:focus) [class*="dismiss-icon-layer"] {',
+            '  opacity: 1 !important;',
+            '  pointer-events: auto !important;',
+            '}',
+            '[data-tuli-dismiss="1"]:focus {',
+            '  box-shadow: 0 0 0 0.2rem var(--foreground-color-primary, #fff) !important;',
+            '  border-radius: 100% !important;',
             '}'
         ].join('\n');
         var style = document.createElement('style');
@@ -83,6 +97,12 @@
     function isDetailsRoute() {
         try {
             return /^#\/(meta)?details?(\/|\?|$)/.test(window.location.hash || '');
+        } catch (e) { return false; }
+    }
+
+    function isSearchRoute() {
+        try {
+            return /^#\/search(\/|\?|$)/.test(window.location.hash || '');
         } catch (e) { return false; }
     }
 
@@ -263,6 +283,70 @@
         } catch (e) { /* ignore */ }
     }
 
+    /* ---- details page: initial focus + episode-search guard ----------------- */
+    /* Upstream stremio-web (desktop-first) leaves focus on <body> when a details
+       page opens, so the first remote OK does nothing. Focus the Resume/Play
+       button when present, otherwise the first stream in the stream list. */
+    function detailsPrimaryTarget() {
+        /* Resume / Play primary action (PlayButton renders with class "play-button") */
+        var btns = document.querySelectorAll('[class*="play-button"]');
+        for (var i = 0; i < btns.length; i++) {
+            var b = btns[i];
+            var r = b.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && !b.disabled) return b;
+        }
+        /* Otherwise the first stream item (a[class*="stream-"], class contains "stream-gtKed") */
+        var streams = document.querySelectorAll('[class*="streams-container"] a[class*="stream"], [class*="stream-list"] a[class*="stream"]');
+        if (!streams.length) {
+            /* class hashes change per build; fall back to any anchor inside a streams layer */
+            var sc = document.querySelector('[class*="streams-"]');
+            if (sc) streams = sc.querySelectorAll('a');
+        }
+        for (var j = 0; j < streams.length; j++) {
+            var sr = streams[j].getBoundingClientRect();
+            if (sr.width > 0 && sr.height > 0) return streams[j];
+        }
+        return null;
+    }
+
+    function focusDetailsPrimary() {
+        if (!isDetailsRoute()) return false;
+        var a = document.activeElement;
+        if (a && a !== document.body && a !== document.documentElement) return false; /* user already focused something */
+        var target = detailsPrimaryTarget();
+        if (!target) return false;
+        try { target.focus({ preventScroll: true }); } catch (e) { try { target.focus(); } catch (e2) { return false; } }
+        keepFocusedThumbVisible();
+        return true;
+    }
+
+    /* ---- board thumbs: make the Dismiss 'x' reachable with the remote -------
+       Upstream shows the dismiss icon only on :hover/:focus-within via CSS
+       (opacity 0; pointer-events none), and it is a div without tabindex, so a
+       remote cannot focus it. Give the dismiss layer a focusable role and let
+       the focused state show it, like a hover would. */
+    function makeDismissFocusable() {
+        var layers = document.querySelectorAll('[class*="meta-item"] [class*="dismiss-icon-layer"]');
+        for (var i = 0; i < layers.length; i++) {
+            var el = layers[i];
+            if (el.getAttribute('data-tuli-dismiss') === '1') continue;
+            el.setAttribute('data-tuli-dismiss', '1');
+            el.setAttribute('tabindex', '0');
+            el.setAttribute('role', 'button');
+            el.setAttribute('aria-label', el.title || 'Dismiss');
+        }
+    }
+    function onDismissActivate(e) {
+        var t = e.target;
+        if (!t || !t.getAttribute || t.getAttribute('data-tuli-dismiss') !== '1') return;
+        if (e.key === 'Enter' || e.key === 'OK' || e.keyCode === 23) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            try { t.click(); } catch (err) {}
+        }
+    }
+    window.addEventListener('keydown', onDismissActivate, true);
+
     /* ---- details page: keep the episode-search input out of D-pad focus --- */
     function skipDetailsSearchInputs() {
         if (!isDetailsRoute()) return;
@@ -308,6 +392,45 @@
         bufferingVisible = false;
         document.body.classList.remove('tuli-buffering-active');
         setTimeout(skipDetailsSearchInputs, 50);
+        /* Item 3: details page — focus Resume/Play, else the first stream. */
+        for (var df = 0; df < 12; df++) {
+            setTimeout(focusDetailsPrimary, 120 + df * 150);
+        }
+        /* Item 9: actor/genre search results — never auto-open the search input;
+           focus the first thumb in the results board instead. */
+        if (isSearchRoute() && /[?&](search|query)=/.test(window.location.hash || '')) {
+            for (var sf = 0; sf < 12; sf++) {
+                setTimeout(focusFirstSearchResult, 150 + sf * 150);
+            }
+        }
+    }
+
+    /* Search route reached from an actor pill / discover link: upstream
+       useNavbarSearch focuses the search <input> on route enter, which opens
+       the TV soft keyboard. Move focus to the first visible result thumb instead. */
+    function firstVisibleMetaItem() {
+        var all = document.querySelectorAll('a[class*="meta-item-link"]');
+        for (var i = 0; i < all.length; i++) {
+            var r = all[i].getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) return all[i];
+        }
+        return null;
+    }
+
+    function focusFirstSearchResult() {
+        if (!isSearchRoute()) return false;
+        var first = firstVisibleMetaItem();
+        if (!first) return false;
+        var a = document.activeElement;
+        var onBody = a === document.body || a === document.documentElement || !a;
+        var onInput = a && a.tagName === 'INPUT';
+        if (onInput || onBody) {
+            if (onInput) { try { a.blur(); } catch (e) {} }
+            try { first.focus({ preventScroll: true }); } catch (e) { try { first.focus(); } catch (e2) { return false; } }
+            keepFocusedThumbVisible();
+            return true;
+        }
+        return false;
     }
 
     var ticking = false;
@@ -318,6 +441,7 @@
         skipDetailsSearchInputs();
         patchVideoPosters();
         keepFocusedThumbVisible();
+        makeDismissFocusable();
     }
     function scheduleTick() {
         if (ticking) return;
@@ -338,6 +462,18 @@
             if (!focusedControl) {
                 var first = document.querySelector('[class*="video-list-item"], [class*="video-item"]');
                 if (first) { try { first.focus(); } catch (err2) {} }
+            }
+        }
+        /* Actor/genre search results: upstream auto-focuses the search input;
+           keep it blurred and focus the first result thumb instead. */
+        if (isSearchRoute() && e.target && e.target.tagName === 'INPUT' && /[?&](search|query)=/.test(window.location.hash || '')) {
+            try { e.target.blur(); } catch (err3) {}
+            if (!window.__tuliSkippingSearchInput) {
+                window.__tuliSkippingSearchInput = true;
+                setTimeout(function () {
+                    window.__tuliSkippingSearchInput = false;
+                    focusFirstSearchResult();
+                }, 0);
             }
         }
     }, true);
@@ -375,6 +511,28 @@
                 } else {
                     window.location.hash = '#/';
                 }
+                return true;
+            }
+            /* Details route: upstream stremio-web inserts an intermediate
+               "/detail/<type>/<id>?season=N" history entry for deep-linked
+               episode pages, so a plain history.back() lands on the same series
+               page instead of the board. Navigate straight to the stored origin
+               (the route that opened the details page) when it is known and
+               differs, else to the board. */
+            if (/^\/(?:meta)?details?\//.test(path)) {
+                var usr = (window.history.state && window.history.state.usr) || null;
+                var from = usr && usr.from;
+                var origin = null;
+                if (from && typeof from === 'object') {
+                    origin = (from.pathname || '') + (from.search || '');
+                } else if (typeof from === 'string') {
+                    origin = from;
+                }
+                if (origin && origin !== '/' && origin !== path.split('?')[0]) {
+                    window.location.hash = '#' + origin;
+                    return true;
+                }
+                window.location.hash = '#/';
                 return true;
             }
             var sidx = window.history.state && window.history.state.idx;
