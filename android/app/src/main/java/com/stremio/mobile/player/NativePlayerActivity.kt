@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -76,6 +77,38 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
                 }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // On the native player's control bar, the CC, Audio and Settings buttons sit in a
+        // row whose visual order depends on layout direction (Hebrew UI is RTL). Android's
+        // default focus search then moves the wrong way (and Media3 overrides nextFocus*Id).
+        // Handle LEFT/RIGHT by absolute screen x between those three buttons.
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            val focused = currentFocus
+            val cc = window.decorView.findViewById<View?>(androidx.media3.ui.R.id.exo_subtitle)
+            val settings = window.decorView.findViewById<View?>(androidx.media3.ui.R.id.exo_settings)
+            val audio = window.decorView.findViewById<View?>(androidx.media3.ui.R.id.exo_audio_track)
+            // CC is disabled (enabled=false) when there are no subtitle tracks; keep it in the
+            // row so the focus chain still skips it (focus search refuses disabled views).
+            val row = listOfNotNull(cc, audio, settings).filter { it.visibility == View.VISIBLE && it.isFocusable }
+            if (focused != null && focused in row) {
+                val dir = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                val loc = IntArray(2); focused.getLocationOnScreen(loc)
+                val curX = loc[0] + focused.width / 2
+                val next = row.filter { it !== focused }.map {
+                    val l = IntArray(2); it.getLocationOnScreen(l)
+                    it to (l[0] + it.width / 2 - curX)
+                }.filter { (_, d) -> dir * d > 0 }
+                    .minByOrNull { (_, d) -> kotlin.math.abs(d) }?.first
+                if (next != null) {
+                    next.requestFocus()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
