@@ -53,11 +53,50 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$HOME/.cargo/bin:$PATH"
 ## Release signing
 
 `android/app/build.gradle.kts` uses **no signing config by default** → `assembleRelease` emits
-`*-release-unsigned.apk`, which `scripts/verify-apk.sh` rejects. Provide all four of
-`TULI_KEYSTORE_FILE`, `TULI_KEYSTORE_PASSWORD`, `TULI_KEY_ALIAS`, `TULI_KEY_PASSWORD` (Gradle
-`-P` properties or environment) to get signed release APKs. The test keystore under
-`android/keystore/` used for local verification is gitignored and must not be used for
-distribution.
+`app-release-unsigned.apk`, which `scripts/verify-apk.sh` rejects. Provide all four of
+`RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`
+(Gradle `-P` properties, `gradle.properties`, or environment; legacy `TULI_KEYSTORE_FILE`,
+`TULI_KEYSTORE_PASSWORD`, `TULI_KEY_ALIAS`, `TULI_KEY_PASSWORD` are still accepted) to get a
+signed release APK. Gradle never fails debug sync/build when the properties are absent; if
+only some are present it fails fast with a clear message.
+
+Release builds produce **one universal APK** named `app-release.apk` (no ABI splits; all of
+arm64-v8a, x86_64, armeabi-v7a are packaged in `lib/`) so a single Downloader link works on
+both armv7 and arm64 Google TV devices. Enable "Verify apps over USB"/sideloading on the
+device and install with the Downloader app.
+
+The test keystore under `android/keystore/` used for local verification is gitignored and
+must not be used for distribution.
+
+### GitHub Releases pipeline
+
+`.github/workflows/release-tv.yml` runs on `v*.*.*` tag pushes and `workflow_dispatch`
+(manual runs build/verify the APK without publishing). It needs four repository secrets
+(**Settings → Secrets and variables → Actions**):
+
+- `KEYSTORE_BASE64` — base64 of the release `.jks`
+- `RELEASE_STORE_PASSWORD`
+- `RELEASE_KEY_ALIAS`
+- `RELEASE_KEY_PASSWORD`
+
+The workflow builds the native server (`scripts/build-server-android.sh` all ABIs) and web
+assets (`scripts/build-web-assets.sh`), builds `:app:assembleRelease` with the decoded
+keystore copied to `${{ runner.temp }}/release.jks`, copies the signed APK to the fixed
+`dist/app-tv.apk`, verifies it with `apksigner` (fails if signed by `Android Debug`),
+writes `dist/app-tv.apk.sha256`, deletes the temporary keystore in an `always()` step and
+publishes both files with `softprops/action-gh-release@v3`.
+
+The permanent Downloader URL is
+`https://github.com/tulitheprogrammer/Tuli_Stremio/releases/latest/download/app-tv.apk`.
+
+Local generation + encoding:
+
+```bash
+keytool -genkeypair -v -keystore tuli-release.jks -alias tuli -keyalg RSA -keysize 2048 \
+  -validity 10000 -storepass '<STORE_PASSWORD>' -keypass '<KEY_PASSWORD>' \
+  -dname "CN=Tuli Stremio, O=Tuli, C=IL"
+base64 -i tuli-release.jks | pbcopy   # paste as KEYSTORE_BASE64
+```
 
 ## Emulator used for Phase 4 verification
 

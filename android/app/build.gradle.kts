@@ -13,14 +13,30 @@ val supportedAbis = listOf("arm64-v8a", "x86_64", "armeabi-v7a")
 // Optional release signing: only used when all four properties/env vars are present.
 // Debug builds use the standard debug keystore. Release without signing config produces
 // an unsigned APK, which `scripts/verify-apk.sh` rejects unless a keystore is supplied.
-val signingValues = listOf(
-    "TULI_KEYSTORE_FILE", "TULI_KEYSTORE_PASSWORD", "TULI_KEY_ALIAS", "TULI_KEY_PASSWORD",
-).map { findProperty(it) as String? ?: System.getenv(it) }
+//
+// Property names are the git-hub-actions-friendly RELEASE_STORE_FILE / RELEASE_STORE_PASSWORD /
+// RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD (passed as -PRELEASE_...= by the release workflow),
+// with legacy TULI_KEYSTORE_FILE / TULI_KEYSTORE_PASSWORD / TULI_KEY_ALIAS / TULI_KEY_PASSWORD
+// still accepted as fallbacks. Absent locally => no release signing config is created and
+// debug sync/build keeps working unchanged.
+fun signingProperty(vararg names: String): String? {
+    for (name in names) {
+        val v = findProperty(name) as String? ?: System.getenv(name)
+        if (!v.isNullOrBlank()) return v
+    }
+    return null
+}
+
+val releaseStoreFile = signingProperty("RELEASE_STORE_FILE", "TULI_KEYSTORE_FILE")
+val releaseStorePassword = signingProperty("RELEASE_STORE_PASSWORD", "TULI_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingProperty("RELEASE_KEY_ALIAS", "TULI_KEY_ALIAS")
+val releaseKeyPassword = signingProperty("RELEASE_KEY_PASSWORD", "TULI_KEY_PASSWORD")
+val signingValues = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
 val hasCompleteSigning = signingValues.all { !it.isNullOrBlank() }
 if (signingValues.any { !it.isNullOrBlank() } && !hasCompleteSigning) {
     throw GradleException(
-        "Release signing requires all of TULI_KEYSTORE_FILE, TULI_KEYSTORE_PASSWORD, " +
-            "TULI_KEY_ALIAS and TULI_KEY_PASSWORD (gradle.properties or environment).",
+        "Release signing requires all of RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, " +
+            "RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD (gradle.properties, environment or -P).",
     )
 }
 
@@ -50,23 +66,19 @@ android {
         buildConfigField("String", "TULI_BUILD_FLAVOR", "\"oss\"")
     }
 
-    // Lean, deterministic release APKs: one per ABI + a universal APK.
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include(*supportedAbis.toTypedArray())
-            isUniversalApk = true
-        }
-    }
-
+    // Single universal APK (no ABI splits): every variant packages libstream_server.so for
+    // all compiled ABIs (arm64-v8a, x86_64, armeabi-v7a), so one Downloader link works on
+    // both armeabi-v7a and arm64-v8a Google TV devices. The release workflow publishes the
+    // universal APK as dist/app-tv.apk.
     signingConfigs {
         if (hasCompleteSigning) {
             create("release") {
-                storeFile = file(signingValues[0]!!)
-                storePassword = signingValues[1]
-                keyAlias = signingValues[2]
-                keyPassword = signingValues[3]
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
@@ -82,6 +94,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
