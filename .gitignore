@@ -24,3 +24,6 @@
 
 # Local release keystore (never commit)
 /android/keystore/
+
+# audit-modules.sh run snapshots (regenerate locally)
+/docs/security-evidence/audit-*/
