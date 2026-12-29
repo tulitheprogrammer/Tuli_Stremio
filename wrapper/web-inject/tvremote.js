@@ -238,6 +238,177 @@
         }
     }
 
+    /* ---- fast spatial navigation ------------------------------------------
+     * Upstream's spatial-navigation-polyfill (spatial-navigation-polyfill.js,
+     * bundled in main.js) recomputes getSpatialNavigationCandidates() several
+     * times per arrow key: on the Board that walks the whole 2,900+ element
+     * board-content subtree, calling getComputedStyle on ~5,000 nodes per key
+     * press (~90-110 ms). On an Amlogic/TV class SoC that makes the D-pad feel
+     * laggy. We intercept arrow keys in the capture phase on non-player routes
+     * and pick the next element with a cached-rect geometric scan instead
+     * (typically <10 ms for the ~400 focusable nodes on screen). Player routes
+     * keep their own handling above; form inputs keep native caret movement. */
+    var FAST_NAV_SELECTOR = [
+        'a[href]',
+        'button:not([disabled])',
+        'input:not([disabled]):not([type="hidden"])',
+        'select:not([disabled])',
+        'textarea:not([disabled])',
+        '[tabindex="0"]',
+        '[data-tuli-dismiss="1"]',
+    ].join(',');
+
+    function fastNavVisible(el) {
+        /* offsetParent is null for display:none elements; fixed elements are fine */
+        if (el.offsetParent === null) {
+            var cs = window.getComputedStyle(el);
+            if (cs.position !== 'fixed') return false;
+        }
+        var r = el.getBoundingClientRect();
+        return r.width >= 2 && r.height >= 2 &&
+            r.bottom > 1 && r.right > 1 && r.top < window.innerHeight - 1 && r.left < window.innerWidth - 1;
+    }
+
+    function fastNavScore(el, curRect, dir) {
+        var r = el.getBoundingClientRect();
+        var primary, ortho, overlap;
+        if (dir === 'right') {
+            if (r.left < curRect.right - 6) return Infinity;
+            primary = r.left - curRect.right;
+            ortho = Math.max(0, r.top - curRect.top, curRect.top - r.top);
+            overlap = Math.min(r.bottom, curRect.bottom) - Math.max(r.top, curRect.top);
+        } else if (dir === 'left') {
+            if (r.right > curRect.left + 6) return Infinity;
+            primary = curRect.left - r.right;
+            ortho = Math.max(0, r.top - curRect.top, curRect.top - r.top);
+            overlap = Math.min(r.bottom, curRect.bottom) - Math.max(r.top, curRect.top);
+        } else if (dir === 'down') {
+            if (r.top < curRect.bottom - 6) return Infinity;
+            primary = r.top - curRect.bottom;
+            ortho = Math.max(0, r.left - curRect.left, curRect.left - r.left);
+            overlap = Math.min(r.right, curRect.right) - Math.max(r.left, curRect.left);
+        } else {
+            if (r.bottom > curRect.top + 6) return Infinity;
+            primary = curRect.top - r.bottom;
+            ortho = Math.max(0, r.left - curRect.left, curRect.left - r.left);
+            overlap = Math.min(r.right, curRect.right) - Math.max(r.left, curRect.left);
+        }
+        /* Same-row/column candidates (overlap > 0) always beat diagonal ones, then
+           prefer the nearest element along the movement axis. */
+        return primary + ortho * 0.4 + (overlap > 0 ? 0 : 150);
+    }
+
+    /* Fixed navigation chrome (top search + avatar, left tab rail) is not inside the
+       board scroll container but must stay reachable with UP/LEFT from the board. */
+    function fastNavChromeBonus(el) {
+        if (el.closest('[class*="horizontal-nav-bar"], [class*="vertical-nav-bar"], [class*="floating-nav"]')) return -90;
+        return 0;
+    }
+
+    function findFastNavTarget(dir) {
+        var cur = document.activeElement;
+        if (!cur || cur === document.body || cur === document.documentElement) return null;
+        var curRect = cur.getBoundingClientRect();
+        var els = document.querySelectorAll(FAST_NAV_SELECTOR);
+        var best = null;
+        var bestScore = Infinity;
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (el === cur || el.contains(cur) || cur.contains(el)) continue;
+            if (!fastNavVisible(el)) continue;
+            var s = fastNavScore(el, curRect, dir);
+            if (s === Infinity) continue;
+            s += fastNavChromeBonus(el);
+            if (s < bestScore) { bestScore = s; best = el; }
+        }
+        return best;
+    }
+
+    function focusFastNavTarget(el) {
+        if (!el) return false;
+        try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { return false; } }
+        /* Ensure the focused element is scrolled into view inside its container,
+           respecting the fixed nav bar (scroll-padding-top on board-content). */
+        try {
+            var r = el.getBoundingClientRect();
+            var vh = window.innerHeight;
+            if (r.top < 10 || r.bottom > vh - 10) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        } catch (e) {}
+        keepFocusedThumbVisible();
+        return true;
+    }
+
+    /* No candidate in that direction: scroll the nearest scrollable ancestor (or the
+       board content) instead of letting the polyfill rescan the whole subtree. */
+    function fastNavScrollFallback(dir) {
+        var cur = document.activeElement;
+        if (!cur) return false;
+        var el = cur.parentElement;
+        while (el && el !== document.body) {
+            var cs = window.getComputedStyle(el);
+            if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'overlay') && el.scrollHeight > el.clientHeight + 4) {
+                if ((dir === 'down' || dir === 'up') && el.scrollHeight > el.clientHeight + 4) {
+                    var step = Math.max(80, Math.round(el.clientHeight * 0.6));
+                    var before = el.scrollTop;
+                    el.scrollTop += (dir === 'down' ? step : -step);
+                    return el.scrollTop !== before;
+                }
+            }
+            if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'overlay') && el.scrollWidth > el.clientWidth + 4) {
+                if (dir === 'left' || dir === 'right') {
+                    var hstep = Math.max(80, Math.round(el.clientWidth * 0.6));
+                    var hbefore = el.scrollLeft;
+                    el.scrollLeft += (dir === 'right' ? hstep : -hstep);
+                    return el.scrollLeft !== hbefore;
+                }
+            }
+            el = el.parentElement;
+        }
+        var bcs = document.querySelectorAll('[class*="board-content"]');
+        for (var b = 0; b < bcs.length; b++) {
+            var bc = bcs[b];
+            if (bc.scrollHeight <= bc.clientHeight + 4) continue;
+            if (dir === 'down' || dir === 'up') {
+                var bstep = Math.max(80, Math.round(bc.clientHeight * 0.6));
+                var bbefore = bc.scrollTop;
+                bc.scrollTop += (dir === 'down' ? bstep : -bstep);
+                return bc.scrollTop !== bbefore;
+            }
+        }
+        return false;
+    }
+
+    function onFastNavKeyDown(e) {
+        /* Only intercept arrow keys; leave everything else to upstream/our handlers. */
+        var dir = null;
+        if (e.key === 'ArrowLeft') dir = 'left';
+        else if (e.key === 'ArrowRight') dir = 'right';
+        else if (e.key === 'ArrowUp') dir = 'up';
+        else if (e.key === 'ArrowDown') dir = 'down';
+        else if (e.keyCode === 37) dir = 'left';
+        else if (e.keyCode === 39) dir = 'right';
+        else if (e.keyCode === 38) dir = 'up';
+        else if (e.keyCode === 40) dir = 'down';
+        if (!dir) return;
+        if (isPlayerRoute()) return;
+        if (isFormTarget(document.activeElement)) return; /* keep native caret movement in inputs */
+        if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+        var target = findFastNavTarget(dir);
+        if (!target) {
+            /* No candidate in this direction: scroll instead of letting the polyfill
+               rescan the whole board subtree (which is the lag we are avoiding). */
+            if (fastNavScrollFallback(dir)) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+            return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        focusFastNavTarget(target);
+    }
+
+    window.addEventListener('keydown', onFastNavKeyDown, true);
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
 
