@@ -155,3 +155,53 @@ object SubtitleDelay {
         return sign + (abs / 1000) + "." + ((abs % 1000) / 100) + "s"
     }
 }
+
+/**
+ * Display names for subtitle/audio language codes, and the ordering used by the
+ * native player's subtitle list ("sorted by language, then by source").
+ */
+object LanguageNames {
+    private val NAMES = mapOf(
+        "en" to "English", "he" to "Hebrew", "iw" to "Hebrew", "ar" to "Arabic",
+        "ru" to "Russian", "es" to "Spanish", "fr" to "French", "de" to "German",
+        "it" to "Italian", "pt" to "Portuguese", "el" to "Greek", "tr" to "Turkish",
+        "pl" to "Polish", "uk" to "Ukrainian", "nl" to "Dutch", "cs" to "Czech",
+        "sv" to "Swedish", "no" to "Norwegian", "nb" to "Norwegian", "da" to "Danish",
+        "fi" to "Finnish", "ro" to "Romanian", "hu" to "Hungarian", "bg" to "Bulgarian",
+        "ja" to "Japanese", "ko" to "Korean", "zh" to "Chinese", "hi" to "Hindi",
+        "th" to "Thai", "vi" to "Vietnamese", "id" to "Indonesian", "fa" to "Persian",
+        "multi" to "Multi", "und" to "Undetermined",
+    )
+
+    /** Full English name for a language code; unknown codes fall back to the upper-cased code. */
+    fun displayName(code: String?): String {
+        val c = (code ?: "").trim().lowercase().substringBefore('-')
+        if (c.isEmpty()) return NAMES["und"]!!
+        return NAMES[c] ?: c.uppercase()
+    }
+
+    /** Sort key: alphabetically by display name, with "Undetermined"/unknown languages last. */
+    fun sortKey(code: String?): String {
+        val c = (code ?: "").trim().lowercase()
+        return if (c.isEmpty() || c == "und") "\uFFFF" else displayName(c).lowercase()
+    }
+}
+
+/** A subtitle row before Android track selection is attached (pure, unit-testable). */
+data class SubtitleEntry(
+    val lang: String,
+    val label: String,
+    val codecs: String,
+    val selected: Boolean,
+    val order: Int,
+)
+
+/** Orders subtitle entries: by language display name, then by source label, then original order. */
+object SubtitleListOrder {
+    fun sort(entries: List<SubtitleEntry>): List<SubtitleEntry> =
+        entries.sortedWith(
+            compareBy<SubtitleEntry> { LanguageNames.sortKey(it.lang) }
+                .thenBy { it.label.lowercase() }
+                .thenBy { it.order },
+        )
+}

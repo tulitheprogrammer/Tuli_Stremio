@@ -114,3 +114,30 @@ class PlaybackPreferencesTest {
         assertEquals(0L, pastEnd.durationUs)
     }
 }
+
+class SubtitleListOrderTest {
+    @Test
+    fun displayNamesMapCodesAndFallBackToUpperCase() {
+        assertEquals("English", com.stremio.mobile.player.LanguageNames.displayName("en"))
+        assertEquals("Hebrew", com.stremio.mobile.player.LanguageNames.displayName("he"))
+        assertEquals("Hebrew", com.stremio.mobile.player.LanguageNames.displayName("iw"))
+        assertEquals("Undetermined", com.stremio.mobile.player.LanguageNames.displayName(""))
+        assertEquals("XX", com.stremio.mobile.player.LanguageNames.displayName("xx"))
+    }
+
+    @Test
+    fun sortsByLanguageThenSourceThenOriginalOrder() {
+        fun e(lang: String, label: String, order: Int) =
+            com.stremio.mobile.player.SubtitleEntry(lang, label, "", false, order)
+        val sorted = com.stremio.mobile.player.SubtitleListOrder.sort(
+            listOf(
+                e("he", "Hebrew", 0),
+                e("en", "OpenSubtitles", 1),
+                e("en", "English", 2),
+                e("und", "", 3),
+                e("fr", "French", 4),
+            ),
+        )
+        assertEquals(listOf("en:English", "en:OpenSubtitles", "fr:French", "he:Hebrew", "und:"), sorted.map { "${it.lang}:${it.label}" })
+    }
+}
