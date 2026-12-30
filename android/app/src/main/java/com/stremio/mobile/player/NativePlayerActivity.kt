@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -78,6 +79,38 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // On the native player's control bar, the CC, Audio and Settings buttons sit in a
+        // row whose visual order depends on layout direction (Hebrew UI is RTL). Android's
+        // default focus search then moves the wrong way (and Media3 overrides nextFocus*Id).
+        // Handle LEFT/RIGHT by absolute screen x between those three buttons.
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            val focused = currentFocus
+            val cc = window.decorView.findViewById<View?>(androidx.media3.ui.R.id.exo_subtitle)
+            val settings = window.decorView.findViewById<View?>(androidx.media3.ui.R.id.exo_settings)
+            val audio = window.decorView.findViewById<View?>(androidx.media3.ui.R.id.exo_audio_track)
+            // CC is disabled (enabled=false) when there are no subtitle tracks; keep it in the
+            // row so the focus chain still skips it (focus search refuses disabled views).
+            val row = listOfNotNull(cc, audio, settings).filter { it.visibility == View.VISIBLE && it.isFocusable }
+            if (focused != null && focused in row) {
+                val dir = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                val loc = IntArray(2); focused.getLocationOnScreen(loc)
+                val curX = loc[0] + focused.width / 2
+                val next = row.filter { it !== focused }.map {
+                    val l = IntArray(2); it.getLocationOnScreen(l)
+                    it to (l[0] + it.width / 2 - curX)
+                }.filter { (_, d) -> dir * d > 0 }
+                    .minByOrNull { (_, d) -> kotlin.math.abs(d) }?.first
+                if (next != null) {
+                    next.requestFocus()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlayPause(); return true }
@@ -147,13 +180,132 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
         private const val EXTRA_URL = "tuli.url"
         private const val EXTRA_TITLE = "tuli.title"
         private const val EXTRA_START_MS = "tuli.startMs"
+        private const val EXTRA_SUBTITLES_JSON = "tuli.subtitles"
 
-        fun intent(context: Context, url: String, title: String, startPositionMs: Long): Intent =
+        fun intent(
+            context: Context,
+            url: String,
+            title: String,
+            startPositionMs: Long,
+            subtitles: List<SubtitleTrack> = emptyList(),
+        ): Intent =
             Intent(context, NativePlayerActivity::class.java).apply {
                 putExtra(EXTRA_URL, url)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_START_MS, startPositionMs)
+                putExtra(EXTRA_SUBTITLES_JSON, subtitlesToJson(subtitles))
             }
+
+        private fun jsonEscape(s: String): String {
+            val out = StringBuilder()
+            for (ch in s) {
+                when (ch) {
+                    '"' -> out.append("\\\"")
+                    '\\' -> out.append("\\\\")
+                    '\n' -> out.append("\\n")
+                    '\r' -> out.append("\\r")
+                    '\t' -> out.append("\\t")
+                    else -> if (ch.code < 0x20) out.append("\\u%04x".format(ch.code)) else out.append(ch)
+                }
+            }
+            return out.toString()
+        }
+
+        internal fun subtitlesToJson(subtitles: List<SubtitleTrack>): String {
+            val sb = StringBuilder("[")
+            subtitles.forEachIndexed { i, s ->
+                if (i > 0) sb.append(',')
+                sb.append("{\"url\":\"").append(jsonEscape(s.url))
+                    .append("\",\"lang\":\"").append(jsonEscape(s.language))
+                    .append("\",\"label\":\"").append(jsonEscape(s.label))
+                    .append("\",\"mimeType\":\"").append(jsonEscape(s.mimeType))
+                    .append("\"}")
+            }
+            sb.append(']')
+            return sb.toString()
+        }
+
+        /**
+         * Minimal JSON-array-of-objects parser (pure JVM so unit tests don't depend on the
+         * stubbed android org.json). Ignores unknown fields; returns an empty list on any
+         * malformed input rather than throwing.
+         */
+        internal fun subtitlesFromJson(json: String?): List<SubtitleTrack> {
+            if (json.isNullOrBlank()) return emptyList()
+            return try {
+                val out = ArrayList<SubtitleTrack>()
+                var i = 0
+                fun skipWs() { while (i < json.length && json[i].isWhitespace()) i++ }
+                fun parseString(): String? {
+                    if (i >= json.length || json[i] != '"') return null
+                    i++
+                    val sb = StringBuilder()
+                    while (i < json.length && json[i] != '"') {
+                        val ch = json[i]
+                        if (ch == '\\' && i + 1 < json.length) {
+                            i++
+                            when (val e = json[i]) {
+                                '"', '\\', '/' -> sb.append(e)
+                                'n' -> sb.append('\n')
+                                'r' -> sb.append('\r')
+                                't' -> sb.append('\t')
+                                'u' -> {
+                                    if (i + 4 < json.length) {
+                                        val code = json.substring(i + 1, i + 5).toIntOrNull(16)
+                                        if (code != null) { sb.append(code.toChar()); i += 4 }
+                                    }
+                                }
+                                else -> sb.append(e)
+                            }
+                        } else sb.append(ch)
+                        i++
+                    }
+                    if (i < json.length && json[i] == '"') i++
+                    return sb.toString()
+                }
+                skipWs()
+                if (i >= json.length || json[i] != '[') return emptyList()
+                i++
+                while (i < json.length && out.size < 20) {
+                    skipWs()
+                    if (i >= json.length || json[i] == ']') break
+                    if (json[i] == ',') { i++; continue }
+                    if (json[i] != '{') { i++; continue }
+                    i++
+                    var url = ""; var lang = ""; var label = ""; var mime = ""
+                    while (i < json.length && json[i] != '}') {
+                        skipWs()
+                        if (json[i] == ',') { i++; continue }
+                        val key = parseString() ?: run { i++; continue }
+                        skipWs()
+                        if (i < json.length && json[i] == ':') i++
+                        skipWs()
+                        val value = parseString() ?: ""
+                        when (key) {
+                            "url" -> url = value
+                            "lang" -> lang = value
+                            "label" -> label = value
+                            "mimeType" -> mime = value
+                        }
+                        skipWs()
+                    }
+                    if (i < json.length && json[i] == '}') i++
+                    if (url.isNotBlank()) {
+                        out.add(
+                            SubtitleTrack(
+                                url = url,
+                                language = lang,
+                                label = label,
+                                mimeType = mime.takeIf { it.isNotBlank() } ?: SubtitleTrack.guessSubtitleMime(url),
+                            ),
+                        )
+                    }
+                }
+                out
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
 
         fun parseRequest(intent: Intent?): PlaybackRequest? {
             val url = intent?.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() } ?: return null
@@ -161,6 +313,7 @@ class NativePlayerActivity : AppCompatActivity(), NativePlayer.Listener {
                 url = url,
                 title = intent.getStringExtra(EXTRA_TITLE) ?: "",
                 startPositionMs = intent.getLongExtra(EXTRA_START_MS, 0L),
+                subtitles = subtitlesFromJson(intent.getStringExtra(EXTRA_SUBTITLES_JSON)),
             )
         }
     }

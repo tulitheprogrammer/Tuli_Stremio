@@ -1,5 +1,6 @@
 package com.stremio.mobile
 
+import com.stremio.mobile.player.NativePlayerActivity
 import com.stremio.mobile.player.PlaybackRequest
 import com.stremio.mobile.player.SubtitleTrack
 import com.stremio.mobile.server.LogRing
@@ -46,5 +47,20 @@ class LogRingAndPlayerRequestTest {
         assertEquals("", req.title)
         assertEquals(0L, req.startPositionMs)
         assertTrue(req.subtitles.isEmpty())
+    }
+
+    @Test
+    fun subtitlesJsonRoundTrip() {
+        val subs = listOf(
+            SubtitleTrack("http://127.0.0.1:11470/sub.vtt", "en", "English"),
+            SubtitleTrack("https://x.example/he.srt", "he", "Hebrew"),
+        )
+        val json = NativePlayerActivity.subtitlesToJson(subs)
+        val back = NativePlayerActivity.subtitlesFromJson(json)
+        assertEquals(listOf("en", "he"), back.map { it.language })
+        assertEquals(listOf("http://127.0.0.1:11470/sub.vtt", "https://x.example/he.srt"), back.map { it.url })
+        assertEquals(listOf("text/vtt", "application/x-subrip"), back.map { it.mimeType })
+        assertTrue(NativePlayerActivity.subtitlesFromJson(null).isEmpty())
+        assertTrue(NativePlayerActivity.subtitlesFromJson("not json").isEmpty())
     }
 }
