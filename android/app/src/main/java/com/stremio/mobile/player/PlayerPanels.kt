@@ -101,27 +101,53 @@ object PlayerPanels {
                 dismiss()
             }
 
+            // Collect the actually-available text tracks, then order by language (display
+            // name), then by source label, then original order (SubtitleListOrder).
+            data class TrackRef(val group: Tracks.Group, val index: Int, val entry: SubtitleEntry)
+            val refs = ArrayList<TrackRef>()
+            var ord = 0
             for (group in textGroups) {
                 if (!group.isSupported) continue
                 for (i in 0 until group.length) {
                     val format = group.getTrackFormat(i)
                     val lang = format.language?.takeIf { it.isNotBlank() } ?: "und"
-                    val labelText = listOfNotNull(
-                        lang,
-                        format.label?.takeIf { it.isNotBlank() },
-                        format.codecs?.takeIf { it.isNotBlank() },
-                    ).joinToString(" · ")
+                    val label = format.label?.takeIf { it.isNotBlank() } ?: ""
+                    val codecs = format.codecs?.takeIf { it.isNotBlank() } ?: ""
                     val selected = !textDisabled && group.isTrackSelected(i)
-                    addRow(labelText, selected) {
-                        val p = player.trackSelectionParameters.buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, i))
-                            .build()
-                        player.trackSelectionParameters = p
-                        dismiss()
-                    }
+                    refs.add(TrackRef(group, i, SubtitleEntry(lang, label, codecs, selected, ord++)))
                 }
+            }
+            val sorted = refs.sortedWith(
+                compareBy<TrackRef> { LanguageNames.sortKey(it.entry.lang) }
+                    .thenBy { it.entry.label.lowercase() }
+                    .thenBy { it.entry.order },
+            )
+            var selectedButton: Button? = null
+            for (ref in sorted) {
+                val e = ref.entry
+                val langName = LanguageNames.displayName(e.lang)
+                // The upstream label often repeats the language name ("English"); only
+                // show it as the source when it adds information (e.g. "OpenSubtitles",
+                // "English SDH", a release group...).
+                val labelNorm = e.label.trim().lowercase()
+                val labelIsLang = labelNorm.isEmpty() || labelNorm == e.lang.lowercase() ||
+                    labelNorm == langName.lowercase()
+                val source = listOfNotNull(
+                    e.label.takeIf { !labelIsLang },
+                    e.codecs.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                val labelText = if (source.isNotEmpty()) "$langName · $source" else langName
+                val before = trackButtons.size
+                addRow(labelText, e.selected) {
+                    val p = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .addOverride(TrackSelectionOverride(ref.group.mediaTrackGroup, ref.index))
+                        .build()
+                    player.trackSelectionParameters = p
+                    dismiss()
+                }
+                if (e.selected && trackButtons.size > before) selectedButton = trackButtons.last()
             }
 
             // Delay stepper row.
@@ -159,11 +185,14 @@ object PlayerPanels {
                     dismiss(); open(focusDelayStep = 1)
                 }
             }
-            // Explicit focus links: the full-width track rows otherwise trap DPAD_DOWN
-            // (default focus search finds no candidate below the selected row on TV).
-            for (b in trackButtons) {
-                b.nextFocusDownId = minus.id
-                b.nextFocusUpId = firstButton?.id ?: b.id
+            // Explicit UP/DOWN chain across the full-width rows and the stepper (the default
+            // TV focus search cannot move between full-width list buttons on the TV).
+            for ((idx, b) in trackButtons.withIndex()) {
+                b.nextFocusUpId = trackButtons[(idx - 1).coerceAtLeast(0)].id
+                b.nextFocusDownId = if (idx + 1 < trackButtons.size)
+                    trackButtons[idx + 1].id
+                else
+                    minus.id
             }
             minus.nextFocusUpId = trackButtons.lastOrNull()?.id ?: minus.id
             plus.nextFocusUpId = trackButtons.lastOrNull()?.id ?: plus.id
@@ -184,11 +213,12 @@ object PlayerPanels {
                 .create()
             dialogHolder[0] = dialog
             dialog.setOnShowListener {
-                // Allow OK to activate focused buttons and give first row initial focus.
+                // Allow OK to activate focused buttons; focus the selected track when
+                // opening, otherwise the first row (or the stepper button after a step).
                 when (focusDelayStep) {
                     0 -> minus.requestFocus()
                     1 -> plus.requestFocus()
-                    else -> firstButton?.requestFocus()
+                    else -> (selectedButton ?: firstButton)?.requestFocus()
                 }
             }
             dialog.show()
@@ -258,6 +288,68 @@ object PlayerPanels {
             .create()
         dialogHolder[0] = dialog
         dialog.setOnShowListener { firstButton?.requestFocus() }
+        dialog.show()
+        return dialog
+    }
+
+    /**
+     * Settings panel (gear). Media3's built-in settings menu lists "Audio track" as well as
+     * "Playback speed", which duplicates our dedicated audio-track icon; this panel only
+     * exposes playback speed so the soundtrack has a single place in the control bar.
+     */
+    fun showSettingsPanel(context: Context, player: Player): AlertDialog {
+        val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+        val current = player.playbackParameters.speed
+        val scroll = ScrollView(context)
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 12))
+        }
+        val buttons = ArrayList<Button>()
+        val dialogHolder = arrayOfNulls<AlertDialog>(1)
+        fun dismiss() { dialogHolder[0]?.dismiss() }
+
+        val header = TextView(context).apply {
+            text = "Playback speed"
+            textSize = 14f
+            setTextColor(Color.parseColor("#CCFFFFFF"))
+            setPadding(dp(context, 20), dp(context, 4), dp(context, 20), dp(context, 8))
+        }
+        list.addView(header)
+
+        fun speedLabel(s: Float): String = when (s) {
+            0.5f -> "0.5×"
+            0.75f -> "0.75×"
+            1.0f -> "Normal (1×)"
+            1.25f -> "1.25×"
+            1.5f -> "1.5×"
+            1.75f -> "1.75×"
+            2.0f -> "2×"
+            else -> "${s}×"
+        }
+        var selectedButton: Button? = null
+        for (s in speeds) {
+            val b = makeRowButton(context, speedLabel(s), kotlin.math.abs(s - current) < 0.01f) {
+                player.setPlaybackSpeed(s)
+                dismiss()
+            }
+            b.id = View.generateViewId()
+            buttons.add(b)
+            if (kotlin.math.abs(s - current) < 0.01f) selectedButton = b
+            list.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        for ((idx, b) in buttons.withIndex()) {
+            b.nextFocusUpId = buttons[(idx - 1).coerceAtLeast(0)].id
+            b.nextFocusDownId = buttons[(idx + 1).coerceAtMost(buttons.size - 1)].id
+        }
+        scroll.addView(list)
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Settings")
+            .setView(scroll)
+            .setNegativeButton("Close", null)
+            .create()
+        dialogHolder[0] = dialog
+        dialog.setOnShowListener { (selectedButton ?: buttons.firstOrNull())?.requestFocus() }
         dialog.show()
         return dialog
     }

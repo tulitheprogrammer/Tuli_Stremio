@@ -164,6 +164,13 @@ class ExoNativePlayer(private val context: Context) : NativePlayer, Player.Liste
                 audioButton = btn
             }
         }
+        // Gear button: use our settings panel (playback speed only) so the audio-track
+        // list is not duplicated between the gear menu and the dedicated audio icon.
+        val settings = controller.findViewById<View?>(androidx.media3.ui.R.id.exo_settings)
+        if (settings != null && settings.tag == null) {
+            settings.tag = "tuli-settings"
+            settings.setOnClickListener { PlayerPanels.showSettingsPanel(context, exo) }
+        }
     }
 
     override fun load(request: PlaybackRequest) {

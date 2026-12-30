@@ -80,6 +80,49 @@
             '[data-tuli-dismiss="1"]:focus {',
             '  box-shadow: 0 0 0 0.2rem var(--foreground-color-primary, #fff) !important;',
             '  border-radius: 100% !important;',
+            '}',
+            /* ---- Glass effect (item 1) ------------------------------------------
+               Frosted translucent surfaces for the floating UI: popups, modals,
+               nav bars, search bar, action menus and the player menu layer. Uses
+               backdrop-filter, supported by the Android WebView (Chromium 124). */
+            ':root {',
+            '  --tuli-glass-bg: color-mix(in srgb, var(--modal-background-color, #0f0d20) 55%, transparent);',
+            '  --tuli-glass-bg-strong: color-mix(in srgb, var(--modal-background-color, #0f0d20) 72%, transparent);',
+            '  --tuli-glass-border: rgba(255, 255, 255, 0.14);',
+            '  --tuli-glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255,255,255,0.10);',
+            '}',
+            '[class*="modal-dialog-container"],',
+            '[class*="action-menu"] [class*="menu-container"], [class*="menu-container"]:has([role="menu"]),',
+            '[class*="popup-menu-container"], [class*="multiselect-menu-container"],',
+            '[class*="player-container"] [class*="menu-layer"]',
+            '{',
+            '  background-color: var(--tuli-glass-bg-strong) !important;',
+            '  -webkit-backdrop-filter: blur(22px) saturate(160%) !important;',
+            '  backdrop-filter: blur(22px) saturate(160%) !important;',
+            '  border: 1px solid var(--tuli-glass-border) !important;',
+            '  box-shadow: var(--tuli-glass-shadow) !important;',
+            '}',
+            '[class*="horizontal-nav-bar-container"], [class*="vertical-nav-bar-container"],',
+            '[class*="floating-nav"]',
+            '{',
+            '  background-color: color-mix(in srgb, var(--background-color-primary, #0c0b11) 55%, transparent) !important;',
+            '  -webkit-backdrop-filter: blur(18px) saturate(150%) !important;',
+            '  backdrop-filter: blur(18px) saturate(150%) !important;',
+            '}',
+            '[class*="horizontal-nav-bar-container"] {',
+            '  border-bottom: 1px solid var(--tuli-glass-border) !important;',
+            '}',
+            '[class*="search-bar-container"], [class*="search-bar"] {',
+            '  background-color: rgba(255, 255, 255, 0.08) !important;',
+            '  -webkit-backdrop-filter: blur(16px) saturate(150%) !important;',
+            '  backdrop-filter: blur(16px) saturate(150%) !important;',
+            '  border: 1px solid var(--tuli-glass-border) !important;',
+            '}',
+            /* Action menu / popup rows pick up a soft glass hover/focus */
+            '[role="menu"] [role="menuitem"]:focus,',
+            '[role="menu"] [role="menuitem"]:hover {',
+            '  background-color: rgba(255, 255, 255, 0.14) !important;',
+            '  outline: none !important;',
             '}'
         ].join('\n');
         var style = document.createElement('style');
@@ -378,6 +421,21 @@
         return false;
     }
 
+    /* An open action/multiselect menu (role="menu") handles its own UP/DOWN/Escape. */
+    function openRoleMenu() {
+        var menus = document.querySelectorAll('[role="menu"]');
+        for (var i = 0; i < menus.length; i++) {
+            var r = menus[i].getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) return menus[i];
+        }
+        return null;
+    }
+    function closeRoleMenu(menu) {
+        try {
+            menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        } catch (e) { /* ignore */ }
+    }
+
     function onFastNavKeyDown(e) {
         /* Only intercept arrow keys; leave everything else to upstream/our handlers. */
         var dir = null;
@@ -393,6 +451,9 @@
         if (isPlayerRoute()) return;
         if (isFormTarget(document.activeElement)) return; /* keep native caret movement in inputs */
         if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+        /* While an action menu is open, let the menu's own arrow-key handling move
+           between its items; the fast navigator would otherwise jump back to the board. */
+        if (openRoleMenu()) return;
         var target = findFastNavTarget(dir);
         if (!target) {
             /* No candidate in this direction: scroll instead of letting the polyfill
@@ -407,6 +468,82 @@
         e.stopImmediatePropagation();
         focusFastNavTarget(target);
     }
+
+    /* ---- long-press OK on a board thumb opens its action menu (items 2 & 6) --
+     * Remote OK arrives as Enter keydown -> keyup. We swallow the keydown (so the
+     * WebView does not synthesize a click that navigates), start a timer, and if
+     * the key is released before the timer fires we perform the normal click. If
+     * the key is still held when the timer fires, we open the item's menu instead:
+     * the same menu the "…" corner button opens (Play / Details / Dismiss / Mark
+     * watched / Remove). That makes both the "…" menu and the Dismiss "x" action
+     * reachable with the remote. */
+    var LONG_PRESS_MS = 550;     /* fallback timer for devices that do not send repeats */
+    var LONG_PRESS_REPEAT_MS = 320; /* first repeat keydown this late => long press */
+    var thumbPress = null;
+    function isOkKey(e) {
+        return e.key === 'Enter' || e.key === 'OK' || e.keyCode === 13 || e.keyCode === 23;
+    }
+    function focusedThumbLink() {
+        var a = document.activeElement;
+        if (!a || a.tagName !== 'A') return null;
+        if (!a.matches || !a.matches('a[class*="meta-item-link"]')) return null;
+        return a;
+    }
+    function thumbMenuButton(link) {
+        var item = link.closest ? link.closest('[class*="meta-item-container"]') : null;
+        if (!item) return null;
+        return item.querySelector('button[class*="menu-label-container"], button[class*="trigger"]');
+    }
+    function openThumbMenu(link) {
+        var btn = thumbMenuButton(link);
+        if (!btn) return false;
+        try { btn.click(); } catch (e) { return false; }
+        return true;
+    }
+    function fireThumbLongPress(press) {
+        if (press.fired) return;
+        press.fired = true;
+        clearTimeout(press.timer);
+        if (!openThumbMenu(press.link)) {
+            /* item has no options menu: fall back to normal activation */
+            thumbPress = null;
+            try { press.link.click(); } catch (err) {}
+        }
+    }
+    function onThumbPressDown(e) {
+        if (!isOkKey(e)) return;
+        if (thumbPress) {
+            /* Held: the key auto-repeats. The first late repeat (or the fallback timer)
+               is the long press; swallow every repeat and the following keyup. */
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (!thumbPress.fired && (e.repeat || (Date.now() - thumbPress.startedAt) >= LONG_PRESS_REPEAT_MS)) {
+                fireThumbLongPress(thumbPress);
+            }
+            return;
+        }
+        if (isPlayerRoute() || isFormTarget(document.activeElement)) return;
+        var link = focusedThumbLink();
+        if (!link) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        var press = { link: link, fired: false, startedAt: Date.now(), timer: null };
+        press.timer = setTimeout(function () { fireThumbLongPress(press); }, LONG_PRESS_MS);
+        thumbPress = press;
+    }
+    function onThumbPressUp(e) {
+        if (!isOkKey(e) || !thumbPress) return;
+        var press = thumbPress;
+        thumbPress = null;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        clearTimeout(press.timer);
+        if (!press.fired) {
+            try { press.link.click(); } catch (err) {}
+        }
+    }
+    window.addEventListener('keydown', onThumbPressDown, true);
+    window.addEventListener('keyup', onThumbPressUp, true);
 
     window.addEventListener('keydown', onFastNavKeyDown, true);
     window.addEventListener('keydown', onKeyDown, true);
@@ -661,6 +798,21 @@
                 if (window.getComputedStyle(b).display !== 'none' && window.getComputedStyle(b).visibility !== 'hidden') { cancel = b; }
             }
             if (cancel) { try { cancel.click(); } catch (e) {} }
+            return true;
+        }
+        /* An open action menu (thumb "…" / long-press) closes on BACK first, and focus
+           returns to the thumb (not the "…" trigger, which would reopen the menu on OK). */
+        var openMenu = openRoleMenu();
+        if (openMenu) {
+            closeRoleMenu(openMenu);
+            var triggerFocused = document.activeElement;
+            setTimeout(function () {
+                if (triggerFocused && triggerFocused.closest) {
+                    var item = triggerFocused.closest('[class*="meta-item-container"]');
+                    var link = item && item.querySelector('a[class*="meta-item-link"]');
+                    if (link) { try { link.focus({ preventScroll: true }); } catch (e) { try { link.focus(); } catch (e2) {} } }
+                }
+            }, 0);
             return true;
         }
         /* Native player has its own Activity; web back is never called there. */
