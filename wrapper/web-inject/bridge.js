@@ -359,6 +359,38 @@
         try { document.body.classList.remove('tuli-handoff-active'); } catch (e) { /* ignore */ }
     }
 
+    /**
+     * Picks the stream URL to hand to the native player: prefers the best-ranked direct
+     * HTTPS non-HLS candidate from the meta-details stream list (per playback preferences),
+     * falling back to the user's selected stream. Returns a Promise of {url, name}.
+     */
+    function pickHandOffCandidate(sel) {
+        var prefs = (TULI && TULI.playbackPreferences) ? TULI.playbackPreferences : DEFAULT_PREFS;
+        function usable(url) { return isDirectHttps(url) && !isHls(url); }
+        function fallback() {
+            if (sel && usable(sel.url)) return { url: sel.url, name: sel.name || '' };
+            return null;
+        }
+        if (!window.core || typeof window.core.getState !== 'function') {
+            return Promise.resolve(fallback());
+        }
+        return Promise.resolve(window.core.getState('meta_details')).then(function (md) {
+            var candidates = collectStreamCandidates(md).filter(function (c) { return usable(c.url); });
+            if (sel && usable(sel.url)) {
+                // Keep the user's own choice unless a strictly better-ranked candidate exists
+                // (never silently downgrade a stream the user explicitly picked).
+                var selCand = parseStreamCandidate(sel.name || '', sel.url, '', 'selected');
+                selCand.index = -1;
+                var ranked = rankStreamCandidates(candidates.concat([selCand]), prefs);
+                var best = ranked[0];
+                if (best === selCand) return { url: sel.url, name: sel.name || '' };
+                return { url: best.url, name: best.name || '' };
+            }
+            var best2 = bestStreamCandidate(candidates, prefs);
+            return best2 && best2.url ? { url: best2.url, name: best2.name || '' } : null;
+        }).catch(function () { return fallback(); });
+    }
+
     function maybeHandOffUnsupported() {
         if (!hasNative() || handingOff) return;
         if (!findErrorLayer()) return;
@@ -368,21 +400,24 @@
         hideErrorLayer();
         handingOff = true;
         selectedPlayerStream().then(function (sel) {
+            return pickHandOffCandidate(sel).then(function (pick) { return { sel: sel, pick: pick }; });
+        }).then(function (res) {
             handingOff = false;
-            if (!sel || !isDirectHttps(sel.url)) { clearErrorLayerHide(); return; }
-            if (lastHandedUrl === sel.url) { clearErrorLayerHide(); return; }
+            var sel = res.sel, pick = res.pick;
+            if (!pick || !isDirectHttps(pick.url)) { clearErrorLayerHide(); return; }
+            if (lastHandedUrl === pick.url) { clearErrorLayerHide(); return; }
             // Only hand off actual media files, not HLS manifests (web player handles HLS).
-            if (isHls(sel.url)) { clearErrorLayerHide(); return; }
-            var subtitles = (sel.subtitles || []).slice(0, 20).map(function (s) {
+            if (isHls(pick.url)) { clearErrorLayerHide(); return; }
+            var subtitles = ((sel && sel.subtitles) || []).slice(0, 20).map(function (s) {
                 return { url: String(s.url || ''), lang: String(s.lang || ''), label: String(s.label || s.lang || '') };
             });
-            var ok = bridge.playNative(sel.url, {
-                title: sel.title || sel.name,
+            var ok = bridge.playNative(pick.url, {
+                title: (sel && (sel.title || sel.name)) || pick.name,
                 startPositionMs: 0,
                 subtitles: subtitles
             });
             if (ok) {
-                lastHandedUrl = sel.url;
+                lastHandedUrl = pick.url;
                 // Return the web UI to the previous route so BACK from the native player lands
                 // on the details page rather than the "Video is not supported" error screen.
                 try {

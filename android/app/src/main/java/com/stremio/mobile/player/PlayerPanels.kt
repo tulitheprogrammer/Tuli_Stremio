@@ -65,15 +65,16 @@ object PlayerPanels {
         onDelayChanged: (Long) -> Unit,
     ): AlertDialog {
         var currentDelay = SubtitleDelay.clamp(delayMs)
+        val dialogHolder = arrayOfNulls<AlertDialog>(1)
 
-        fun rebuildDialog(): AlertDialog {
+        // Builds and shows the panel. [focusDelayStep] re-focuses the stepper button the user
+        // was on when stepping the delay (0 = minus, 1 = plus, null = first row).
+        fun open(focusDelayStep: Int? = null) {
             val scroll = ScrollView(context)
             val list = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 12))
             }
-            val dialogHolder = arrayOfNulls<AlertDialog>(1)
-
             fun dismiss() { dialogHolder[0]?.dismiss() }
 
             // Text track groups (embedded + sideloaded subtitle configurations).
@@ -81,10 +82,13 @@ object PlayerPanels {
             val textDisabled = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
 
             var firstButton: Button? = null
+            val trackButtons = ArrayList<Button>()
 
             fun addRow(label: String, selected: Boolean, onClick: () -> Unit) {
                 val b = makeRowButton(context, label, selected, onClick)
+                b.id = View.generateViewId()
                 if (firstButton == null) firstButton = b
+                trackButtons.add(b)
                 list.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
 
@@ -127,13 +131,14 @@ object PlayerPanels {
                 setPadding(0, dp(context, 14), 0, dp(context, 4))
             }
             val minus = Button(context).apply {
+                id = View.generateViewId()
                 text = "−0.1s"
                 isAllCaps = false
                 textSize = 15f
                 setOnClickListener {
                     currentDelay = SubtitleDelay.step(currentDelay, -1)
                     onDelayChanged(currentDelay)
-                    dismiss(); dialogHolder[0] = rebuildDialog()
+                    dismiss(); open(focusDelayStep = 0)
                 }
             }
             val delayLabel = TextView(context).apply {
@@ -144,15 +149,28 @@ object PlayerPanels {
                 setPadding(dp(context, 14), 0, dp(context, 14), 0)
             }
             val plus = Button(context).apply {
+                id = View.generateViewId()
                 text = "+0.1s"
                 isAllCaps = false
                 textSize = 15f
                 setOnClickListener {
                     currentDelay = SubtitleDelay.step(currentDelay, 1)
                     onDelayChanged(currentDelay)
-                    dismiss(); dialogHolder[0] = rebuildDialog()
+                    dismiss(); open(focusDelayStep = 1)
                 }
             }
+            // Explicit focus links: the full-width track rows otherwise trap DPAD_DOWN
+            // (default focus search finds no candidate below the selected row on TV).
+            for (b in trackButtons) {
+                b.nextFocusDownId = minus.id
+                b.nextFocusUpId = firstButton?.id ?: b.id
+            }
+            minus.nextFocusUpId = trackButtons.lastOrNull()?.id ?: minus.id
+            plus.nextFocusUpId = trackButtons.lastOrNull()?.id ?: plus.id
+            minus.nextFocusRightId = plus.id
+            minus.nextFocusLeftId = plus.id
+            plus.nextFocusLeftId = minus.id
+            plus.nextFocusRightId = minus.id
             delayRow.addView(minus)
             delayRow.addView(delayLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             delayRow.addView(plus)
@@ -167,14 +185,17 @@ object PlayerPanels {
             dialogHolder[0] = dialog
             dialog.setOnShowListener {
                 // Allow OK to activate focused buttons and give first row initial focus.
-                firstButton?.requestFocus()
+                when (focusDelayStep) {
+                    0 -> minus.requestFocus()
+                    1 -> plus.requestFocus()
+                    else -> firstButton?.requestFocus()
+                }
             }
-            return dialog
+            dialog.show()
         }
 
-        val dialog = rebuildDialog()
-        dialog.show()
-        return dialog
+        open()
+        return dialogHolder[0]!!
     }
 
     /** Audio track panel: language / channels / codec for each audio track. */
@@ -185,6 +206,7 @@ object PlayerPanels {
             setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 12))
         }
         var firstButton: Button? = null
+        val audioButtons = ArrayList<Button>()
         val audioGroups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         val disabled = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO)
         val dialogHolder = arrayOfNulls<AlertDialog>(1)
@@ -217,9 +239,16 @@ object PlayerPanels {
                     player.trackSelectionParameters = p
                     dismiss()
                 }
+                b.id = View.generateViewId()
                 if (firstButton == null) firstButton = b
+                audioButtons.add(b)
                 list.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
+        }
+        // Explicit UP/DOWN chain across the full-width rows (same TV focus-search trap).
+        for ((idx, b) in audioButtons.withIndex()) {
+            b.nextFocusUpId = audioButtons[(idx - 1).coerceAtLeast(0)].id
+            b.nextFocusDownId = audioButtons[(idx + 1).coerceAtMost(audioButtons.size - 1)].id
         }
         scroll.addView(list)
         val dialog = AlertDialog.Builder(context)

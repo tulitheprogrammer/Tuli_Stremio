@@ -257,7 +257,15 @@ class MainActivity : AppCompatActivity() {
                 subtitles = subtitles,
             )
             runOnUiThread {
-                startActivity(NativePlayerActivity.intent(this@MainActivity, request.url, request.title, request.startPositionMs))
+                startActivity(
+                    NativePlayerActivity.intent(
+                        this@MainActivity,
+                        request.url,
+                        request.title,
+                        request.startPositionMs,
+                        request.subtitles,
+                    ),
+                )
             }
             return true
         }

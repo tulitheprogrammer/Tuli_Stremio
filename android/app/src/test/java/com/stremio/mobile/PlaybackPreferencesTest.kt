@@ -94,4 +94,23 @@ class PlaybackPreferencesTest {
         assertEquals("+0.3s", SubtitleDelay.label(300))
         assertEquals("-1.2s", SubtitleDelay.label(-1200))
     }
+
+    @Test
+    fun shiftCuesWithTimingMovesStartAndClampsAtZero() {
+        val cues = com.google.common.collect.ImmutableList.of(
+            androidx.media3.common.text.Cue.Builder().setText("hi").build(),
+        )
+        val base = androidx.media3.extractor.text.CuesWithTiming(cues, 1_000_000L, 2_000_000L)
+        val later = com.stremio.mobile.player.shiftCuesWithTiming(base, 500_000L)
+        assertEquals(1_500_000L, later.startTimeUs)
+        assertEquals(2_000_000L, later.durationUs)
+        val same = com.stremio.mobile.player.shiftCuesWithTiming(base, 0L)
+        assertEquals(1_000_000L, same.startTimeUs)
+        val early = com.stremio.mobile.player.shiftCuesWithTiming(base, -1_500_000L)
+        assertEquals(0L, early.startTimeUs)
+        assertEquals(1_500_000L, early.durationUs)
+        val pastEnd = com.stremio.mobile.player.shiftCuesWithTiming(base, -5_000_000L)
+        assertEquals(0L, pastEnd.startTimeUs)
+        assertEquals(0L, pastEnd.durationUs)
+    }
 }
